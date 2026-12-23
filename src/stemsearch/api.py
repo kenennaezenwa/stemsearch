@@ -8,14 +8,35 @@ import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+import librosa
+from fastapi import FastAPI, File, HTTPException, Query, Response, UploadFile
+from fastapi.responses import FileResponse
 
 from . import __version__
 from .analysis import EMBEDDING_DIM, analyse, load
 from .index import MemoryIndex
 
-ALLOWED = {".wav", ".mp3", ".flac", ".ogg", ".aiff", ".aif"}
-MAX_BYTES = 20 * 1024 * 1024
+MEDIA_TYPES = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".flac": "audio/flac",
+    ".ogg": "audio/ogg",
+    ".aiff": "audio/aiff",
+    ".aif": "audio/aiff",
+}
+ALLOWED = set(MEDIA_TYPES)
+DEFAULT_MAX_MB = 50.0
+
+
+def _max_mb() -> float:
+    raw = os.environ.get("STEMSEARCH_MAX_MB", str(DEFAULT_MAX_MB))
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"STEMSEARCH_MAX_MB must be a number, got {raw!r}") from None
+    if value <= 0:
+        raise ValueError(f"STEMSEARCH_MAX_MB must be positive, got {raw!r}")
+    return value
 
 
 def create_app(data_dir: str | None = None) -> FastAPI:
@@ -23,8 +44,11 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     audio_dir = data / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
     index = MemoryIndex(EMBEDDING_DIM, path=data)
+    max_mb = _max_mb()
+    max_bytes = int(max_mb * 1024 * 1024)
 
     app = FastAPI(title="StemSearch", version=__version__)
+    app.state.max_bytes = max_bytes
 
     def _analyse_upload(file: UploadFile):
         suffix = Path(file.filename or "").suffix.lower()
@@ -34,11 +58,16 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             size = 0
             while chunk := file.file.read(1 << 20):
                 size += len(chunk)
-                if size > MAX_BYTES:
-                    raise HTTPException(413, "file larger than 20 MB")
+                if size > max_bytes:
+                    break
                 tmp.write(chunk)
+        if size > max_bytes:
+            Path(tmp.name).unlink(missing_ok=True)
+            raise HTTPException(413, f"file larger than {max_mb:g} MB")
         try:
-            return Path(tmp.name), analyse(load(tmp.name))
+            a = analyse(load(tmp.name))  # analyses the first ANALYSIS_SECONDS only
+            a.duration = round(librosa.get_duration(path=tmp.name), 2)  # but report the real length
+            return Path(tmp.name), a
         except Exception as exc:  # librosa raises many error types for bad audio
             Path(tmp.name).unlink(missing_ok=True)
             raise HTTPException(422, f"could not read audio: {exc}") from exc
@@ -69,6 +98,26 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         if s is None:
             raise HTTPException(404, "sample not found")
         return asdict(s)
+
+    def _audio_path(sample_id: str) -> Path | None:
+        return next((p for p in audio_dir.glob(f"{sample_id}.*") if p.suffix.lower() in ALLOWED), None)
+
+    @app.get("/samples/{sample_id}/audio")
+    def get_audio(sample_id: str):
+        s = index.get(sample_id)
+        path = _audio_path(sample_id) if s else None
+        if path is None:
+            raise HTTPException(404, "audio not found")
+        return FileResponse(path, media_type=MEDIA_TYPES[path.suffix.lower()], filename=s.filename,
+                            content_disposition_type="inline")
+
+    @app.delete("/samples/{sample_id}", status_code=204)
+    def delete_sample(sample_id: str):
+        if not index.remove(sample_id):
+            raise HTTPException(404, "sample not found")
+        if (path := _audio_path(sample_id)) is not None:
+            path.unlink(missing_ok=True)
+        return Response(status_code=204)
 
     @app.get("/samples/{sample_id}/similar")
     def similar_to_sample(sample_id: str, k: int = Query(10, ge=1, le=100),

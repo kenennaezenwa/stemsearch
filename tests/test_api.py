@@ -1,4 +1,8 @@
-from conftest import drum_loop, pad_chords, wav_bytes
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import SR, drum_loop, pad_chords, wav_bytes
+from stemsearch.api import create_app
 
 
 def upload(client, name, y, tags=""):
@@ -50,3 +54,94 @@ def test_rejects_non_audio(client):
 def test_unknown_sample_is_404(client):
     assert client.get("/samples/nope").status_code == 404
     assert client.get("/samples/nope/similar").status_code == 404
+
+
+# --- GET /samples/{id}/audio -------------------------------------------------
+
+def test_audio_streams_the_stored_file(client):
+    data = wav_bytes(drum_loop(120))
+    s = client.post("/samples", files={"file": ("kick.wav", data, "audio/wav")}).json()
+    r = client.get(f"/samples/{s['id']}/audio")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "audio/wav"
+    assert r.headers["content-disposition"].startswith("inline")
+    assert r.content == data
+
+
+def test_audio_supports_range_requests_for_seeking(client):
+    s = upload(client, "kick.wav", drum_loop(120))
+    r = client.get(f"/samples/{s['id']}/audio", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206 and len(r.content) == 100
+
+
+def test_audio_of_unknown_sample_is_404(client):
+    assert client.get("/samples/nope/audio").status_code == 404
+
+
+# --- 30-second analysis window ------------------------------------------------
+
+def test_long_upload_reports_full_duration(client):
+    s = upload(client, "long_loop.wav", drum_loop(120, seconds=40))
+    assert abs(s["duration"] - 40) < 0.1
+    assert abs(s["bpm"] - 120) < 5
+
+
+def test_only_first_30_seconds_are_analysed(client, monkeypatch):
+    import stemsearch.api as api
+
+    seen = []
+    real_analyse = api.analyse
+    monkeypatch.setattr(api, "analyse", lambda y: seen.append(len(y)) or real_analyse(y))
+    upload(client, "long_loop.wav", drum_loop(120, seconds=40))
+    assert seen == [30 * SR]
+
+
+# --- STEMSEARCH_MAX_MB --------------------------------------------------------
+
+def test_upload_limit_defaults_to_50_mb(client):
+    assert client.app.state.max_bytes == 50 * 1024 * 1024
+
+
+def test_upload_limit_is_configurable(tmp_path, monkeypatch):
+    monkeypatch.setenv("STEMSEARCH_MAX_MB", "0.5")
+    c = TestClient(create_app(str(tmp_path)))
+    big = wav_bytes(drum_loop(120, seconds=15))  # about 660 KB
+    assert len(big) > 0.5 * 1024 * 1024
+    r = c.post("/samples", files={"file": ("big.wav", big, "audio/wav")})
+    assert r.status_code == 413 and "0.5 MB" in r.json()["detail"]
+    small = c.post("/samples", files={"file": ("small.wav", wav_bytes(drum_loop(120, seconds=4)), "audio/wav")})
+    assert small.status_code == 201
+
+
+@pytest.mark.parametrize("bad", ["lots", "0", "-5"])
+def test_invalid_upload_limit_fails_at_startup(tmp_path, monkeypatch, bad):
+    monkeypatch.setenv("STEMSEARCH_MAX_MB", bad)
+    with pytest.raises(ValueError, match="STEMSEARCH_MAX_MB"):
+        create_app(str(tmp_path))
+
+
+# --- DELETE /samples/{id} -----------------------------------------------------
+
+def test_delete_removes_sample_and_audio(client, tmp_path):
+    keep = upload(client, "pad.wav", pad_chords(0))
+    gone = upload(client, "drums.wav", drum_loop(120))
+    assert client.delete(f"/samples/{gone['id']}").status_code == 204
+    assert client.get(f"/samples/{gone['id']}").status_code == 404
+    assert client.get(f"/samples/{gone['id']}/audio").status_code == 404
+    assert not list((tmp_path / "audio").glob(f"{gone['id']}.*"))
+    assert [s["id"] for s in client.get("/samples").json()] == [keep["id"]]
+    assert client.get("/health").json()["samples"] == 1
+    # the remaining sample still searches correctly after the row is removed
+    hits = client.post("/search", files={"file": ("q.wav", wav_bytes(pad_chords(0, seconds=4)), "audio/wav")}).json()
+    assert [h["id"] for h in hits["results"]] == [keep["id"]]
+
+
+def test_delete_persists_across_restart(tmp_path):
+    c = TestClient(create_app(str(tmp_path)))
+    s = upload(c, "drums.wav", drum_loop(120))
+    c.delete(f"/samples/{s['id']}")
+    assert TestClient(create_app(str(tmp_path))).get("/health").json()["samples"] == 0
+
+
+def test_delete_unknown_sample_is_404(client):
+    assert client.delete("/samples/nope").status_code == 404

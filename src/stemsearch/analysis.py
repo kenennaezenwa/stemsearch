@@ -13,6 +13,7 @@ import librosa
 import numpy as np
 
 SR = 22050
+ANALYSIS_SECONDS = 30.0  # only the start of each file is analysed, to keep uploads fast
 PITCH_CLASSES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 _MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
 _MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
@@ -26,8 +27,9 @@ class Analysis:
     vector: np.ndarray  # L2-normalised, length EMBEDDING_DIM
 
 
-def load(path: str) -> np.ndarray:
-    y, _ = librosa.load(path, sr=SR, mono=True)
+def load(path: str, duration: float | None = ANALYSIS_SECONDS) -> np.ndarray:
+    """Load mono audio at SR, reading at most `duration` seconds (None reads it all)."""
+    y, _ = librosa.load(path, sr=SR, mono=True, duration=duration)
     return y
 
 

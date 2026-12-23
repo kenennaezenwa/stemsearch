@@ -36,8 +36,19 @@ python scripts/index_folder.py ~/Music/Samples/Drums --tags drums
 | POST | `/samples?tags=drums,loop` | Upload and analyse a sample |
 | GET | `/samples?bpm_min=120&bpm_max=130&key=A minor&tag=drums` | List samples matching filters |
 | GET | `/samples/{id}` | One sample's details |
+| GET | `/samples/{id}/audio` | Stream the stored audio file (supports seeking) |
+| DELETE | `/samples/{id}` | Remove a sample and its audio file |
 | GET | `/samples/{id}/similar?k=10` | Most similar samples (filters optional) |
 | POST | `/search?k=10` | Upload a clip and find the closest samples |
+
+### Configuration
+
+| Env var | Default | What it does |
+| --- | --- | --- |
+| `STEMSEARCH_DATA` | `data` | Where the index and uploaded audio are stored |
+| `STEMSEARCH_MAX_MB` | `50` | Largest upload accepted, in MB |
+
+Only the first 30 seconds of each upload are analysed, which keeps long files fast. The reported duration is still the file's full length.
 
 ## How it works
 

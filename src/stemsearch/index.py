@@ -49,6 +49,17 @@ class MemoryIndex:
             self._save()
         return sample
 
+    def remove(self, sample_id: str) -> bool:
+        """Delete a sample and its fingerprint. Returns False if the id is unknown."""
+        with self._lock:
+            for i, s in enumerate(self._samples):
+                if s.id == sample_id:
+                    del self._samples[i]
+                    self._vectors = np.delete(self._vectors, i, axis=0)
+                    self._save()
+                    return True
+        return False
+
     def get(self, sample_id: str) -> Sample | None:
         return next((s for s in self._samples if s.id == sample_id), None)
 
