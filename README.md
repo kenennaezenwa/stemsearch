@@ -1,24 +1,62 @@
 # StemSearch
 
+**StemSearch: content-based search for your own sample library.**
+
+StemSearch indexes the audio on your machine (your own uploads, plus any folder you link, such as an FL Studio projects directory) and lets you find sounds by how they *sound*, not just by file name. Each sample is analysed once for tempo, musical key and a 64-dimensional audio fingerprint (timbre, harmony and rhythm features), so you can pick any sample and instantly retrieve the most similar ones across your library, then narrow the results by BPM, key or your own tags. Everything runs locally: linked folders are indexed in place and never modified.
+
 ![tests](https://github.com/kenennaezenwa/stemsearch/actions/workflows/ci.yml/badge.svg)
-
-**A search engine for music samples and loops.** Link your sample folder, or upload files. Then find sounds that are *similar* to one you like, or filter by tempo and key, instead of scrolling through folders.
-
-![StemSearch web page: a sample library with BPM, key and tags, and a "Similar to" panel ranking the closest matches](docs/screenshot.png)
-*Find similar: pick a loop and get the closest matches from your library, ranked by sound, with BPM, key and tags.*
 
 I make music in FL Studio, and I built this because digging through thousands of one-shots and loops to find "something like this, but at 140 BPM in A minor" takes longer than making the track.
 
-## What it does
+## The three areas
 
-- **Two areas, kept apart:** *My Uploads* holds copies that belong to StemSearch; the *Linked Folder* indexes a folder you already have, in place, with all its subfolders.
-- **Analyses every sample:** estimates BPM, musical key and a 64-number "sound fingerprint" (timbre, harmony, brightness, rhythm).
-- **Find similar:** the samples whose fingerprints are closest (cosine similarity) to a sample you pick, or to a clip you upload. Search My Uploads, the Linked Folder or both, and optionally only one collection.
-- **Collections:** named lists that mix songs from both areas.
-- **Filter:** by BPM range, key and your own tags, on their own or combined with similarity.
-- **REST API** with interactive docs at `/docs`.
+### My Uploads
 
-## Quick start
+![The My Uploads tab, with the Similar to panel open next to the song list](docs/screenshots/my-uploads.png)
+*My Uploads: files you add, with "Find similar" ranking the closest matches from both areas.*
+
+Files you upload are copied into StemSearch's own folder (`data/uploads/<id>/<original name>`). Only you can delete them, after an "Are you sure?". Nothing you do with the linked folder ever touches them.
+
+If a name exists already (ignoring extension and upper/lower case), StemSearch asks whether to upload it anyway, replace the existing file, or rename the new one. For several files you get one list, with "Upload all anyway", "Skip duplicates" or "Choose one by one".
+
+### Linked Folder
+
+![The Linked Folder tab, showing the linked path, its songs, subfolders and tags](docs/screenshots/linked-folder.png)
+*Linked Folder: a folder you already have, indexed in place with all its subfolders.*
+
+Paste a folder path to link it. One folder is linked at a time, and its files are never copied, moved or changed.
+
+- It is scanned in the background on several CPU cores. A rescan only analyses new and changed files, and drops deleted ones.
+- Folder names become tags: a file in `Packs/Drums/Kicks` is tagged `drums` and `kicks`. Generic names such as "samples" and "packs" are ignored.
+- Tags you edit are remembered by file path, so they come back if you link the same folder again later.
+- **Copy to My Uploads**, for one song or for all of them, makes copies that stay whatever happens to the folder.
+
+### Collections
+
+![The Collections tab, showing one collection with songs from both areas](docs/screenshots/collections.png)
+*Collections: named lists that mix songs from both areas.*
+
+A song can be in several collections, and each entry shows where it comes from. Creating, renaming or deleting a collection changes nothing on disk.
+
+- **Entries are permanent.** A linked song keeps its path, analysis and tags in the collection after you unlink or replace the folder. As long as the file is on your disk, you can still play it and search from it.
+- If the file itself is gone, the entry is greyed out as "File missing" and you can remove it.
+- Link the folder again and its songs are re-attached to their entries.
+- If you copied a linked song to My Uploads, **Use my copy** switches the entry to your copy.
+
+Deleting an upload does remove it from its collections, because its file is deleted too.
+
+## Features
+
+- **Find similar:** rank samples by how close they sound to any sample you pick. Search My Uploads, the Linked Folder or both, or only one collection.
+- **Filter** by BPM range, key and tag, on their own or combined with similarity.
+- **Tag anywhere:** the same tag picker while preparing uploads, in every list and in the similar results.
+- **Get it into your DAW:** play samples in the page, then use **Show in folder** or **Copy path**.
+- **Formats:** WAV, MP3, FLAC, OGG and AIFF (`.aiff`, `.aif`). Your browser may not be able to play AIFF, but it is indexed and searchable.
+- **REST API** for everything the page does, with interactive docs at `/docs`.
+
+## Install and run
+
+You need Python 3.10 or newer.
 
 ```bash
 git clone https://github.com/kenennaezenwa/stemsearch && cd stemsearch
@@ -27,76 +65,63 @@ pip install -e ".[dev]"
 python -m stemsearch
 ```
 
-The server only listens on `127.0.0.1`, so nothing else on your network can reach it. (For development, `python -m stemsearch --reload` restarts on code changes.)
+Then open http://localhost:8000. Upload some files, or link a folder.
 
-Open http://localhost:8000 for the web page: drop files into **My Uploads**, or paste a folder path under **Linked Folder**. Then filter by BPM, key and tag, play samples, click **Find similar** on any of them, and use **Show in folder** or **Copy path** to get the file into your DAW. The interactive API docs are at http://localhost:8000/docs.
+The server only listens on `127.0.0.1`, so nothing else on your network can reach it. Use `--port 9000` for another port, or `--reload` to restart on code changes during development.
 
-### My Uploads and the Linked Folder
-
-| | My Uploads | Linked Folder |
+| Env var | Default | What it does |
 | --- | --- | --- |
-| Where the audio lives | Copied into `data/uploads/<id>/<original name>` | Stays in your own folder; nothing is copied, moved or changed |
-| How many | As many files as you like | One folder at a time, including its subfolders |
-| Who removes files | Only you, after "Are you sure?" | StemSearch never deletes them; it only drops them from the index |
+| `STEMSEARCH_DATA` | `data` | Where the index, uploads and collections are stored |
+| `STEMSEARCH_MAX_MB` | `50` | Largest upload accepted, in MB |
+| `STEMSEARCH_WORKERS` | CPU cores − 1, at most 8 | Processes used to analyse files during a scan |
 
-Both accept `.wav`, `.mp3`, `.flac`, `.ogg`, `.aiff` and `.aif`. Rescanning, replacing or unlinking the folder never touches My Uploads.
+To upload a whole folder from the command line while the server runs: `python scripts/index_folder.py ~/Music/Samples/Drums --tags drums`.
 
-```bash
-curl -X PUT http://localhost:8000/linked-folder -H "Content-Type: application/json" -d '{"path": "/Users/me/Music/Packs"}'
-curl http://localhost:8000/linked-folder/scan-status
+Data from earlier versions is converted on the first start, with a backup in `data/backup-before-two-areas`.
+
+## How it works
+
+```
+audio file ──► librosa ──► BPM, key, 64-d fingerprint ──► index (NumPy, saved to disk)
+                                                            │
+picked sample ──► its fingerprint ──► cosine similarity ◄───┘ ──► scope and filters ──► ranked results
 ```
 
-- The folder is scanned in the background, on several CPU cores.
-- Folder names become tags: a file in `Packs/Drums/Kicks` is tagged `drums` and `kicks`. Generic names such as "samples", "packs" and "audio" are ignored.
-- A rescan only analyses new and changed files (by size and modified time), and drops deleted ones.
-- Linking another folder replaces the current one, after a confirmation. Tags you edited are remembered by file path, so they come back if you link the same folder again.
+Each file is analysed once, from its first 30 seconds at 22,050 Hz mono, so long files stay fast. The reported duration is the full length.
 
-#### Files with the same name
+- **BPM:** the median tempo estimated from the onset-strength envelope.
+- **Key:** the average chromagram, matched against the 24 Krumhansl–Schmuckler major and minor key profiles.
+- **Fingerprint:** 64 numbers that describe the sound:
 
-Duplicate names are allowed in My Uploads, with a heads-up first. If you upload `kick 1.mp3` and `Kick 1.wav` exists (extension and upper/lower case are ignored), you can upload it anyway, replace the existing file, or rename the new one. For several files you get one list, with "Upload all anyway", "Skip duplicates" or "Choose one by one".
+| Features | Numbers | What they capture |
+| --- | --- | --- |
+| MFCC, mean and spread | 40 | Timbre |
+| Chroma, mean | 12 | Harmony |
+| Spectral contrast, mean | 7 | Peaks against noise, across the spectrum |
+| Spectral centroid, mean and spread | 2 | Brightness |
+| Zero-crossing rate, and onset strength mean and spread | 3 | Noisiness and rhythm |
 
-Each upload has its own subfolder, so files never overwrite each other. Lists show the subfolder or upload date under each name, so you can tell duplicates apart. Replacing a file keeps its tags unless you enter new ones.
-
-In the API, `POST /samples` answers `409 Conflict` with the existing samples and a `suggested_name`. Send the file again with `on_duplicate=allow`, `on_duplicate=replace` (plus `replace_id` if several have that name) or `name=...`.
-
-To upload a whole folder from the command line: `python scripts/index_folder.py ~/Music/Samples/Drums --tags drums`.
-
-Data from earlier versions is converted on the first start, with a backup in `data/backup-before-two-areas`. If you had several folders, the first one stays linked.
-
-### Tags
-
-Edit tags wherever you see a song: while preparing an upload, in My Uploads, in the Linked Folder, in a collection, or in the similar results. Click the tags to open the picker, then type or click any tag you already use (sorted alphabetically). Linked songs start with tags from their folder names.
-
-### Copy from the Linked Folder to My Uploads
-
-Each linked song has a **Copy to My Uploads** button, and the Linked Folder tab has **Copy all to My Uploads**. Copies keep their tags and analysis, and stay in My Uploads whatever happens to the linked folder later. "Copy all" shows its progress, sets songs whose name exists already aside, and then asks about them once: copy all anyway, skip duplicates, or choose one by one. These options only appear while a folder is linked.
-
-### Collections
-
-A collection is a named list of songs, for example "Afrobeats ideas". It can mix songs from both areas, and a song can be in several collections. Each entry shows which area it comes from.
-
-- Collections only exist in StemSearch. Creating, renaming or deleting one changes nothing on disk and never deletes a song.
-- If you replace or unlink the linked folder, or a linked file is gone at the next rescan, those songs are removed from your collections. The confirmation tells you how many collections are affected.
-- If you copy a linked song to My Uploads, collections keep the linked version. Click **Use my copy** next to a song in a collection to switch it.
-- If the linked folder can't be found at all, for example because a drive is not plugged in, everything is kept.
+Each fingerprint is standardised (its 64 values are shifted to mean 0 and scaled to spread 1), then scaled to length 1. The similarity of two samples is the cosine of the angle between their fingerprints, which is then just a dot product. One matrix multiplication compares a sample with the whole library, and the scope and filters are applied to the ranking.
 
 ## API
 
+Interactive docs are at http://localhost:8000/docs while the server runs.
+
 | Method | Path | What it does |
 | --- | --- | --- |
-| GET | `/health` | Status and number of indexed samples |
+| GET | `/health` | Status and number of samples in each area |
 | POST | `/samples?tags=drums,loop` | Copy a sample into My Uploads and analyse it |
 | POST | `/uploads/check` | Which of `{"names": [...]}` exist already in My Uploads |
-| GET | `/samples?area=uploads&bpm_min=120&bpm_max=130&key=A minor&tag=drums` | List samples matching filters (`area`: `uploads` or `linked`; `collection`: a collection id) |
+| GET | `/samples?area=uploads&bpm_min=120&bpm_max=130&key=A minor&tag=drums` | List samples matching filters (`area`: `uploads` or `linked`; `collection`: a collection id, which also lists its songs that are no longer linked) |
 | GET | `/samples/{id}` | One sample's details |
 | GET | `/samples/{id}/audio` | Stream the audio from its original location (supports seeking) |
 | POST | `/samples/{id}/reveal` | Open the file's folder in Explorer or Finder, with the file selected |
-| DELETE | `/samples/{id}` | Delete an upload and its file, or drop a linked sample from the index (never its file) |
+| DELETE | `/samples/{id}` | Delete an upload and its file, or drop a linked sample from the index (never its file; collections keep it) |
 | PATCH | `/samples/{id}` | Replace a sample's tags: `{"tags": ["beat", "dark"]}` |
 | GET | `/tags` | Every tag with its sample count, alphabetical |
 | GET | `/samples/{id}/similar?k=10&area=uploads` | Most similar samples (same optional filters as `/samples`, including `area` and `collection`) |
 | POST | `/search?k=10` | Upload a clip and find the closest samples |
-| GET | `/collections` | Every collection with its number of samples from each area |
+| GET | `/collections` | Every collection with its number of samples: `uploads`, `linked` and `detached` (folder no longer linked) |
 | POST | `/collections` | Create one: `{"name": "Ideas"}` |
 | PATCH | `/collections/{id}` | Rename it: `{"name": "Best ideas"}` |
 | DELETE | `/collections/{id}` | Delete it (its samples stay) |
@@ -108,39 +133,21 @@ A collection is a named list of songs, for example "Afrobeats ideas". It can mix
 | GET | `/linked-folder/copy-status` | Copy progress, then the songs set aside because their name exists |
 | GET | `/linked-folder` | The linked folder with its sample count, or `null` |
 | PUT | `/linked-folder` | Link a folder and scan it: `{"path": "/full/path"}`. 409 if one is linked already, unless `"replace": true` |
-| DELETE | `/linked-folder` | Unlink it (files stay on disk) |
+| DELETE | `/linked-folder` | Unlink it (files stay on disk, collections keep their songs) |
 | POST | `/linked-folder/rescan` | Pick up new, changed and deleted files |
 | GET | `/linked-folder/scan-status` | Scan progress: files found, done and failed, and the current file |
 
-### Configuration
+`POST /samples` and `POST /samples/{id}/copy` answer `409 Conflict` if the name exists in My Uploads, with the existing samples and a `suggested_name`. Send the request again with `on_duplicate=allow`, `on_duplicate=replace` (plus `replace_id` if several have that name) or `name=...`.
 
-| Env var | Default | What it does |
-| --- | --- | --- |
-| `STEMSEARCH_DATA` | `data` | Where the index and uploaded audio are stored |
-| `STEMSEARCH_MAX_MB` | `50` | Largest upload accepted, in MB |
-| `STEMSEARCH_WORKERS` | CPU cores − 1, at most 8 | Processes used to analyse files during a scan |
-
-Only the first 30 seconds of each file are analysed, which keeps long files fast. The reported duration is still the file's full length.
-
-## How it works
-
-```
-file ────► librosa analysis ──► BPM, key, 64-d fingerprint ──► index (NumPy, saved to disk)
-                                                                   │
-query sample or clip ──► fingerprint ──► cosine similarity + filters ┘──► ranked results
-```
-
-- **BPM:** onset-strength envelope and tempo estimation (librosa).
-- **Key:** average chromagram correlated with Krumhansl–Schmuckler major and minor key profiles.
-- **Fingerprint:** MFCC mean and spread (timbre), chroma (harmony), spectral contrast, centroid, zero-crossing rate and onset statistics. Standardised and L2-normalised so a dot product is cosine similarity.
-
-## Testing
-
-Tests use synthetic audio with known answers: drum loops at a set BPM and chord progressions in a set key.
+## Tests and CI
 
 ```bash
 pytest --cov=stemsearch
 ```
+
+The tests use synthetic audio with known answers, such as drum loops at a set BPM and chord progressions in a set key. They run against temporary folders, never your own library. They cover the analysis, similarity search and scope, folder scans with real worker processes, uploads and duplicate names, copying, collections, and converting old data.
+
+[GitHub Actions](.github/workflows/ci.yml) runs the full suite with coverage on every push and pull request, on Ubuntu with Python 3.12.
 
 ## Docker
 
