@@ -23,7 +23,8 @@ def test_root_serves_the_web_page(client):
         assert element_id in html
     assert '"/tags"' in html and '"PATCH"' in html
     for text in ("My Uploads", "Linked Folder", "Rescan", "Unlink", "Are you sure",
-                 "Show in folder", "Copy path", "/linked-folder/scan-status", "/reveal"):
+                 "Show in folder", "Copy path", "/linked-folder/scan-status", "/reveal",
+                 "Collections", "Add to collection", "contain"):
         assert text in html
 
 

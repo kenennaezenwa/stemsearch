@@ -74,6 +74,7 @@ class MemoryIndex:
         self.dim = dim
         self.path = path
         self._lock = threading.Lock()
+        self.on_removed = None  # called with the ids of samples that were removed, for any reason
         # Samples and their fingerprints, row for row. Writers build a new pair and swap it in,
         # so readers always see a matching pair without locking, even while a scan is running.
         self._data: tuple[list[Sample], np.ndarray] = ([], np.empty((0, dim), dtype=np.float32))
@@ -130,6 +131,8 @@ class MemoryIndex:
             if removed:
                 self._data = ([samples[i] for i in keep], vectors[keep])
                 self._save()
+        if removed and self.on_removed:
+            self.on_removed(ids)
         return removed
 
     def save(self) -> None:
@@ -164,8 +167,8 @@ class MemoryIndex:
                 return vectors[i]
         return None
 
-    def filter(self, bpm_min=None, bpm_max=None, key=None, tag=None, area=None) -> list[Sample]:
-        return [s for s in self._samples if self._matches(s, bpm_min, bpm_max, key, tag, area)]
+    def filter(self, bpm_min=None, bpm_max=None, key=None, tag=None, area=None, ids=None) -> list[Sample]:
+        return [s for s in self._samples if self._matches(s, bpm_min, bpm_max, key, tag, area, ids)]
 
     def nearest(self, query: np.ndarray, k: int = 10, exclude: str | None = None, **filters):
         samples, vectors = self._data
@@ -184,7 +187,9 @@ class MemoryIndex:
         return results
 
     @staticmethod
-    def _matches(s: Sample, bpm_min=None, bpm_max=None, key=None, tag=None, area=None) -> bool:
+    def _matches(s: Sample, bpm_min=None, bpm_max=None, key=None, tag=None, area=None, ids=None) -> bool:
+        if ids is not None and s.id not in ids:
+            return False
         if area is not None and s.area != area:
             return False
         if bpm_min is not None and (s.bpm is None or s.bpm < bpm_min):

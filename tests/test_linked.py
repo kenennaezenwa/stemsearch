@@ -1,13 +1,11 @@
 import os
 import shutil
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-import soundfile as sf
 from fastapi.testclient import TestClient
 
-from conftest import SR, drum_loop, pad_chords, wav_bytes
+from conftest import by_name, drum_loop, finish, link, pad_chords, wav_bytes, write
 from stemsearch import linked, worker
 from stemsearch.api import create_app
 from stemsearch.linked import auto_tags, subfolder
@@ -15,21 +13,8 @@ from stemsearch.reveal import reveal_command
 
 
 @pytest.fixture
-def threads(monkeypatch):
-    """Analyse in threads: starting real worker processes in every test would be slow."""
-    monkeypatch.setattr(linked, "make_pool", ThreadPoolExecutor)
-
-
-@pytest.fixture
 def client(tmp_path, threads):
     return TestClient(create_app(str(tmp_path / "data")))
-
-
-def write(path, y=None):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fmt = "AIFF" if path.suffix == ".aif" else None  # soundfile only guesses the format from ".aiff"
-    sf.write(path, drum_loop(120, seconds=1) if y is None else y, SR, format=fmt)
-    return path
 
 
 @pytest.fixture
@@ -45,28 +30,9 @@ def packs(tmp_path):
     return root
 
 
-def finish(client):
-    for _ in range(600):
-        status = client.get("/linked-folder/scan-status").json()
-        if not status["scanning"]:
-            return status
-        time.sleep(0.05)
-    raise AssertionError(f"scan did not finish: {status}")
-
-
-def link(client, path, replace=False):
-    r = client.put("/linked-folder", json={"path": str(path), "replace": replace})
-    assert r.status_code == 200, r.text
-    return finish(client)
-
-
 def rescan(client):
     assert client.post("/linked-folder/rescan").status_code == 202
     return finish(client)
-
-
-def by_name(client):
-    return {s["filename"]: s for s in client.get("/samples").json()}
 
 
 def progress(status):

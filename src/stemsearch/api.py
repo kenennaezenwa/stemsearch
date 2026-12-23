@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .analysis import EMBEDDING_DIM, analyse, load
+from .collections import Collection, Collections, NameTaken
 from .index import MemoryIndex, Sample
 from .linked import MEDIA_TYPES, AlreadyLinked, FolderError, LinkedFolder, subfolder
 from .migrate import migrate
@@ -47,6 +48,14 @@ class FileNames(BaseModel):
     names: list[str] = Field(max_length=100_000)
 
 
+class CollectionName(BaseModel):
+    name: str = Field(max_length=100)
+
+
+class SampleIds(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=100_000)
+
+
 class LinkFolder(BaseModel):
     path: str = Field(min_length=1, description="full path of a folder on this computer")
     replace: bool = Field(False, description="confirm replacing the folder that is linked now")
@@ -57,6 +66,8 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     data.mkdir(parents=True, exist_ok=True)
     migrate(data)
     index = MemoryIndex(EMBEDDING_DIM, path=data)
+    collections = Collections(data / "collections.json", {s.id for s in index.filter()})
+    index.on_removed = collections.discard
     uploads = Uploads(data / "uploads", index)
     linked = LinkedFolder(data, index, uploads.directory)
     tmp_dir = data / "tmp"  # on the same drive as the uploads, so finished files can simply be moved
@@ -103,6 +114,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             "id": s.id, "filename": s.filename, "duration": s.duration, "bpm": s.bpm, "key": s.key,
             "tags": s.tags, "area": s.area, "path": str(_audio_path(s)), "added": s.added,
             "subfolder": subfolder(folder.path, s.path) if folder else None,
+            "collections": [{"id": c.id, "name": c.name} for c in collections.of(s.id)],
         }
 
     def _existing_audio(sample_id: str) -> tuple[Sample, Path]:
@@ -192,8 +204,14 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     @app.get("/samples")
     def list_samples(bpm_min: float | None = None, bpm_max: float | None = None,
-                     key: str | None = None, tag: str | None = None, area: Area | None = None):
-        return [_public(s) for s in index.filter(bpm_min, bpm_max, key, tag, area)]
+                     key: str | None = None, tag: str | None = None, area: Area | None = None,
+                     collection: str | None = Query(None, description="collection id")):
+        c = _collection(collection) if collection else None
+        found = index.filter(bpm_min, bpm_max, key, tag, area, ids=set(c.sample_ids) if c else None)
+        if c:
+            order = {id_: i for i, id_ in enumerate(c.sample_ids)}
+            found.sort(key=lambda s: order.get(s.id, len(order)))
+        return [_public(s) for s in found]
 
     @app.get("/samples/{sample_id}")
     def get_sample(sample_id: str):
@@ -265,12 +283,80 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         return {"query": {"bpm": a.bpm, "key": a.key, "duration": a.duration},
                 "results": _hits(index.nearest(a.vector, k))}
 
+    # ---------- collections ----------
+
+    def _collection(collection_id: str) -> Collection:
+        c = collections.get(collection_id)
+        if c is None:
+            raise HTTPException(404, "collection not found")
+        return c
+
+    def _summary(c: Collection) -> dict:
+        areas = [s.area for s in index.filter(ids=set(c.sample_ids))]
+        return {"id": c.id, "name": c.name, "samples": len(areas),
+                "uploads": areas.count("uploads"), "linked": areas.count("linked")}
+
+    @app.get("/collections")
+    def list_collections():
+        """Every collection, alphabetically, with how many samples it has from each area."""
+        return [_summary(c) for c in collections.all()]
+
+    @app.post("/collections", status_code=201)
+    def create_collection(body: CollectionName):
+        try:
+            return _summary(collections.create(body.name))
+        except NameTaken as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.patch("/collections/{collection_id}")
+    def rename_collection(collection_id: str, body: CollectionName):
+        c = _collection(collection_id)
+        try:
+            collections.rename(c, body.name)
+        except NameTaken as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return _summary(c)
+
+    @app.delete("/collections/{collection_id}", status_code=204)
+    def delete_collection(collection_id: str):
+        """Delete a collection. Its samples stay in the library."""
+        if not collections.delete(collection_id):
+            raise HTTPException(404, "collection not found")
+        return Response(status_code=204)
+
+    @app.post("/collections/{collection_id}/samples")
+    def add_to_collection(collection_id: str, body: SampleIds):
+        c = _collection(collection_id)
+        if any(index.get(i) is None for i in body.ids):
+            raise HTTPException(404, "sample not found")
+        collections.add(c, body.ids)
+        return _summary(c)
+
+    @app.delete("/collections/{collection_id}/samples/{sample_id}", status_code=204)
+    def remove_from_collection(collection_id: str, sample_id: str):
+        """Take a sample out of a collection. It stays in the library."""
+        if not collections.remove(_collection(collection_id), sample_id):
+            raise HTTPException(404, "this sample is not in the collection")
+        return Response(status_code=204)
+
     # ---------- linked folder ----------
+
+    def _linked() -> dict | None:
+        """The linked folder, with the names of the collections that would lose samples without it."""
+        described = linked.describe()
+        if described:
+            ids = [s.id for s in index.filter(area="linked")]
+            described["collections"] = [c.name for c in collections.containing(ids)]
+        return described
 
     @app.get("/linked-folder")
     def get_linked_folder():
         """The linked folder, or null."""
-        return linked.describe()
+        return _linked()
 
     @app.put("/linked-folder")
     def link_folder(body: LinkFolder):
@@ -282,10 +368,10 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         try:
             linked.link(body.path, replace_current=body.replace)
         except AlreadyLinked as exc:
-            raise HTTPException(409, {"message": str(exc), "current": linked.describe()}) from exc
+            raise HTTPException(409, {"message": str(exc), "current": _linked()}) from exc
         except FolderError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return linked.describe()
+        return _linked()
 
     @app.delete("/linked-folder", status_code=204)
     def unlink_folder():
@@ -299,7 +385,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         """Pick up new, changed and deleted files."""
         if not linked.rescan():
             raise HTTPException(404, "no folder is linked")
-        return linked.describe()
+        return _linked()
 
     @app.get("/linked-folder/scan-status")
     def scan_status():

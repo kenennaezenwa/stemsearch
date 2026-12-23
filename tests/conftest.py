@@ -1,4 +1,5 @@
 import io
+import time
 
 import numpy as np
 import pytest
@@ -42,6 +43,44 @@ def wav_bytes(y: np.ndarray) -> bytes:
     buf = io.BytesIO()
     sf.write(buf, y, SR, format="WAV")
     return buf.getvalue()
+
+
+def write(path, y=None):
+    """Write a short audio file, creating its folders."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fmt = "AIFF" if path.suffix == ".aif" else None  # soundfile only guesses the format from ".aiff"
+    sf.write(path, drum_loop(120, seconds=1) if y is None else y, SR, format=fmt)
+    return path
+
+
+def finish(client):
+    """Wait for the running scan and return its result."""
+    for _ in range(600):
+        status = client.get("/linked-folder/scan-status").json()
+        if not status["scanning"]:
+            return status
+        time.sleep(0.05)
+    raise AssertionError(f"scan did not finish: {status}")
+
+
+def link(client, path, replace=False):
+    r = client.put("/linked-folder", json={"path": str(path), "replace": replace})
+    assert r.status_code == 200, r.text
+    return finish(client)
+
+
+def by_name(client, **params):
+    return {s["filename"]: s for s in client.get("/samples", params=params).json()}
+
+
+@pytest.fixture
+def threads(monkeypatch):
+    """Analyse in threads: starting real worker processes in every test would be slow."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from stemsearch import linked
+
+    monkeypatch.setattr(linked, "make_pool", ThreadPoolExecutor)
 
 
 @pytest.fixture

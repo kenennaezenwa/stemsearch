@@ -133,6 +133,19 @@
   dialog li .where { font-size: 12px; color: var(--muted); }
   .btn.danger { background: #7f1d1d; border-color: var(--danger); color: white; }
 
+  .collections { list-style: none; margin: 12px 0 0; padding: 0; max-height: 420px; overflow: auto; }
+  .collections button {
+    display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; cursor: pointer;
+    background: none; border: 1px solid transparent; border-radius: 8px; padding: 8px 10px;
+  }
+  .collections button:hover { background: var(--panel-2); }
+  .collections button[aria-current=true] { background: var(--panel-2); border-color: var(--accent); }
+  .collections .name { overflow-wrap: anywhere; }
+  .area { display: inline-block; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; margin-right: 6px; font-size: 11px; color: var(--accent-hi); }
+  .area.linked { color: var(--match); }
+  .check { display: flex; gap: 8px; align-items: center; padding: 5px 0; cursor: pointer; overflow-wrap: anywhere; }
+  dialog .check input { margin: 0; }
+
   .add-folder { display: flex; gap: 8px; }
   .add-folder input { flex: 1; min-width: 0; }
   .folder { margin-bottom: 14px; }
@@ -217,6 +230,7 @@
   <div class="tabs" role="tablist" aria-label="Area">
     <button role="tab" type="button" data-view="uploads">My Uploads<span class="num"></span></button>
     <button role="tab" type="button" data-view="linked">Linked Folder<span class="num"></span></button>
+    <button role="tab" type="button" data-view="collections">Collections<span class="num"></span></button>
   </div>
   <span class="spacer"></span>
   <a href="/docs">API docs</a>
@@ -238,6 +252,16 @@
         <div class="file" id="scan-file"></div>
       </div>
       <details class="scan-errors" id="scan-errors" hidden><summary></summary><ul></ul></details>
+    </div>
+
+    <div class="card" data-panel="collections" hidden>
+      <h2>Your collections</h2>
+      <form class="add-folder" id="new-collection">
+        <input type="text" id="collection-name" placeholder="New collection name" aria-label="New collection name" maxlength="100" autocomplete="off">
+        <button class="btn primary">Create</button>
+      </form>
+      <ul class="collections" id="collections"></ul>
+      <div class="hint">Collections only exist in StemSearch. They can mix songs from both areas, and never change files.</div>
     </div>
 
     <div class="card" data-panel="uploads" hidden>
@@ -277,6 +301,10 @@
   <section class="card">
     <div class="lib-head">
       <h1 id="view-title">My Uploads</h1>
+      <span id="collection-actions" hidden>
+        <button class="btn" type="button" id="rename-collection">Rename</button>
+        <button class="btn ghost" type="button" id="delete-collection">Delete collection</button>
+      </span>
       <span class="muted num" id="shown"></span>
     </div>
     <table>
@@ -312,6 +340,7 @@ const ICON_PAUSE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="curren
 const icon = (paths) => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const ICON_FOLDER = icon('<path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>');
 const ICON_COPY = icon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>');
+const ICON_LIST = icon('<path d="M4 6h11M4 12h11M4 18h6M18 13v8M14 17h8"/>');
 const ICON_CHECK = icon('<path d="M4 12l6 6L20 6"/>');
 const PAGE_SIZE = 200; // library rows shown at first; a big library would freeze the page otherwise
 
@@ -327,6 +356,8 @@ const state = {
   uploading: false,
   limit: PAGE_SIZE,
   view: "uploads",   // which tab is open
+  collections: [],   // from GET /collections, alphabetical
+  collection: null,  // id of the collection that is open
   linked: null,      // the linked folder from GET /linked-folder
 };
 
@@ -582,6 +613,7 @@ function fileButtons(s) {
   return [
     iconButton(ICON_FOLDER, "Show in folder", s.filename, () => revealSample(s)),
     iconButton(ICON_COPY, "Copy path", s.filename, (b) => copyPath(s, b)),
+    iconButton(ICON_LIST, "Add to collection", s.filename, () => chooseCollections(s)),
   ];
 }
 
@@ -613,7 +645,14 @@ function whereText(s) {
   return s.added ? `Uploaded ${dateFormat.format(new Date(s.added))}` : "Uploaded";
 }
 
-const whereLine = (s) => el("div", { className: "where", textContent: whereText(s), title: s.path });
+const AREA_NAMES = { uploads: "My Uploads", linked: "Linked Folder" };
+
+function whereLine(s, showArea = false) {
+  const line = el("div", { className: "where", title: s.path });
+  if (showArea) line.append(el("span", { className: `area ${s.area}`, textContent: AREA_NAMES[s.area] }));
+  line.append(whereText(s));
+  return line;
+}
 
 // ---------- library ----------
 
@@ -676,13 +715,14 @@ function libraryRow(s) {
   const similar = el("button", { className: "btn", type: "button", textContent: "Find similar" });
   similar.addEventListener("click", () => showSimilar(s.id));
 
-  const del = el("button", { className: "btn ghost", type: "button", textContent: "✕", title: s.area === "linked" ? "Remove from library" : "Delete upload" });
+  const inCollection = state.view === "collections";
+  const del = el("button", { className: "btn ghost", type: "button", textContent: "✕", title: inCollection ? "Remove from collection" : s.area === "linked" ? "Remove from library" : "Delete upload" });
   del.setAttribute("aria-label", `${del.title}: ${s.filename}`);
-  del.addEventListener("click", () => deleteSample(s));
+  del.addEventListener("click", () => (inCollection ? removeFromCollection(s) : deleteSample(s)));
 
   const tr = el("tr", {},
     el("td", {}, playButton(s)),
-    el("td", { className: "file" }, el("div", { textContent: s.filename, title: s.filename }), whereLine(s)),
+    el("td", { className: "file" }, el("div", { textContent: s.filename, title: s.filename }), whereLine(s, state.view === "collections")),
     el("td", { className: "bpm num", textContent: fmtBpm(s.bpm) }),
     el("td", { className: "key", textContent: fmtKey(s.key) }),
     tagsCell(s),
@@ -704,16 +744,20 @@ async function loadLibrary() {
   const params = filterParams();
   const filtered = [...params.keys()].length > 0;
   const view = state.view;
-  params.set("area", view);
+  const collection = state.collections.find((c) => c.id === state.collection);
+  if (view !== "collections") params.set("area", view);
+  else if (collection) params.set("collection", collection.id);
+  $("view-title").textContent = view === "collections" && collection ? collection.name : TITLES[view];
+  $("collection-actions").hidden = view !== "collections" || !collection;
   let rows;
   try {
-    rows = await api(`/samples?${params}`);
+    rows = view === "collections" && !collection ? [] : await api(`/samples?${params}`);
   } catch (e) {
     toast(`Could not load the library: ${e.message}`);
     return;
   }
-  if (view !== state.view) return; // the user switched tabs meanwhile
-  rows.sort(byLocation);
+  if (view !== state.view || (view === "collections" && collection?.id !== (state.collection ?? undefined))) return; // the user moved on meanwhile
+  if (view !== "collections") rows.sort(byLocation); // collections keep the order songs were added in
   for (const s of rows) state.samples.set(s.id, s);
 
   // Keep a row whose tags are being edited, so a refresh doesn't throw away the edit.
@@ -733,15 +777,17 @@ async function loadLibrary() {
 }
 
 const EMPTY_TEXT = {
+  collections: () => (state.collection
+    ? "This collection is empty. Use the \"Add to collection\" button on any song."
+    : state.collections.length ? "Choose a collection on the left." : "No collections yet. Create one on the left."),
   uploads: () => "No uploads yet. Drop some samples on the left to get started.",
   linked: () => (state.linked ? "No samples found in this folder yet." : "No folder is linked. Paste a folder path on the left to index it."),
 };
-const TITLES = { uploads: "My Uploads", linked: "Linked Folder" };
+const TITLES = { uploads: "My Uploads", linked: "Linked Folder", collections: "Collections" };
 
 function showTabs() {
   for (const tab of document.querySelectorAll("[data-view]")) tab.setAttribute("aria-selected", String(tab.dataset.view === state.view));
   for (const panel of document.querySelectorAll("[data-panel]")) panel.hidden = panel.dataset.panel !== state.view;
-  $("view-title").textContent = TITLES[state.view];
 }
 
 async function openView(view) {
@@ -775,7 +821,7 @@ $("more").addEventListener("click", () => {
 });
 
 async function refreshLibrary() {
-  await Promise.all([loadCount(), loadTags(), loadLinked()]);
+  await Promise.all([loadCount(), loadTags(), loadLinked(), loadCollections()]);
   await loadLibrary();
 }
 
@@ -784,14 +830,17 @@ async function refresh() {
   if (state.similarFor) await showSimilar(state.similarFor);
 }
 
+const names = (items) => new Intl.ListFormat("en").format(items.map((c) => `"${c.name}"`));
+const inCollections = (s) => (s.collections.length ? ` and removes it from ${names(s.collections)}` : "");
+
 async function deleteSample(s) {
   const ok = await ask(s.area === "linked" ? {
     title: `Remove "${s.filename}" from the library?`,
-    body: ["The file stays on your disk, and the next rescan of the linked folder adds it again."],
+    body: [`The file stays on your disk, and the next rescan of the linked folder adds it again.${s.collections.length ? ` It is also removed from ${names(s.collections)}.` : ""}`],
     actions: [{ label: "Remove", value: true, style: "danger" }],
   } : {
     title: `Are you sure you want to delete "${s.filename}"?`,
-    body: ["This deletes the copy in My Uploads. It cannot be undone."],
+    body: [`This deletes the copy in My Uploads${inCollections(s)}. It cannot be undone.`],
     actions: [{ label: "Delete", value: true, style: "danger" }],
   });
   if (!ok) return;
@@ -818,7 +867,7 @@ function hitItem(h) {
     playButton(h),
     el("div", { className: "info" },
       el("div", { className: "name", textContent: h.filename, title: h.filename }),
-      whereLine(h),
+      whereLine(h, true),
       el("div", { className: "meta num", textContent: meta }),
       bar,
       el("div", { className: "file-actions" }, ...fileButtons(h)),
@@ -862,6 +911,136 @@ function closeSimilar() {
 
 $("close-similar").addEventListener("click", closeSimilar);
 
+// ---------- collections ----------
+
+const sendJson = (path, method, body) => api(path, {
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+async function loadCollections() {
+  try {
+    state.collections = await api("/collections");
+  } catch (e) {
+    toast(`Could not load collections: ${e.message}`);
+    return;
+  }
+  if (!state.collections.some((c) => c.id === state.collection)) state.collection = null;
+  document.querySelector("[data-view=collections] .num").textContent = state.collections.length;
+  renderCollections();
+}
+
+function renderCollections() {
+  const key = JSON.stringify([state.collections, state.collection]);
+  if (key === renderCollections.shown) return; // keep keyboard focus when nothing changed
+  renderCollections.shown = key;
+  $("collections").replaceChildren(...state.collections.map((c) => {
+    const b = el("button", { type: "button", title: `${c.uploads} from My Uploads, ${c.linked} from the Linked Folder` },
+      el("span", { className: "name", textContent: c.name }), el("span", { className: "muted num", textContent: c.samples }));
+    b.setAttribute("aria-current", String(c.id === state.collection));
+    b.addEventListener("click", () => openCollection(c.id));
+    return el("li", {}, b);
+  }));
+}
+
+async function openCollection(id) {
+  state.editing?.cancel();
+  state.collection = id;
+  state.limit = PAGE_SIZE;
+  renderCollections();
+  await loadLibrary();
+}
+
+$("new-collection").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("collection-name");
+  if (!input.value.trim()) { input.focus(); return; }
+  try {
+    const c = await sendJson("/collections", "POST", { name: input.value });
+    input.value = "";
+    await loadCollections();
+    await openCollection(c.id);
+  } catch (err) {
+    toast(`Could not create the collection: ${err.message}`);
+  }
+});
+
+$("rename-collection").addEventListener("click", async () => {
+  const c = state.collections.find((x) => x.id === state.collection);
+  const input = el("input", { type: "text", value: c.name, maxLength: 100 });
+  input.setAttribute("aria-label", "Collection name");
+  const name = await ask({
+    title: "Rename collection",
+    body: [input],
+    actions: [{ label: "Rename", style: "primary", onPick: () => input.value.trim() || false }],
+  });
+  if (!name) return;
+  try {
+    await sendJson(`/collections/${encodeURIComponent(c.id)}`, "PATCH", { name });
+  } catch (e) {
+    toast(`Could not rename: ${e.message}`);
+  }
+  await refresh();
+});
+
+$("delete-collection").addEventListener("click", async () => {
+  const c = state.collections.find((x) => x.id === state.collection);
+  const ok = await ask({
+    title: `Delete the collection "${c.name}"?`,
+    body: ["Only the collection is deleted. Its songs stay in your library."],
+    actions: [{ label: "Delete collection", value: true, style: "danger" }],
+  });
+  if (!ok) return;
+  try {
+    await api(`/collections/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+  } catch (e) {
+    toast(`Could not delete the collection: ${e.message}`);
+  }
+  await refresh();
+});
+
+async function removeFromCollection(s) {
+  try {
+    await api(`/collections/${encodeURIComponent(state.collection)}/samples/${encodeURIComponent(s.id)}`, { method: "DELETE" });
+  } catch (e) {
+    toast(`Could not remove it from the collection: ${e.message}`);
+  }
+  await refresh();
+}
+
+// Tick the collections a song belongs to, or put it in a new one.
+async function chooseCollections(s) {
+  const current = new Set(s.collections.map((c) => c.id));
+  const boxes = state.collections.map((c) => {
+    const box = el("input", { type: "checkbox", value: c.id, checked: current.has(c.id) });
+    return { box, node: el("label", { className: "check" }, box, el("span", { textContent: c.name })) };
+  });
+  const input = el("input", { type: "text", maxLength: 100, placeholder: "New collection name" });
+  input.setAttribute("aria-label", "New collection name");
+  const save = await ask({
+    title: `Collections with "${s.filename}"`,
+    body: [...boxes.map((b) => b.node), input],
+    actions: [{ label: "Save", value: true, style: "primary" }],
+  });
+  if (!save) return;
+  const path = (id) => `/collections/${encodeURIComponent(id)}/samples`;
+  try {
+    for (const { box } of boxes) {
+      if (box.checked && !current.has(box.value)) await sendJson(path(box.value), "POST", { ids: [s.id] });
+      if (!box.checked && current.has(box.value)) await api(`${path(box.value)}/${encodeURIComponent(s.id)}`, { method: "DELETE" });
+    }
+    if (input.value.trim()) {
+      const c = await sendJson("/collections", "POST", { name: input.value });
+      await sendJson(path(c.id), "POST", { ids: [s.id] });
+    }
+    toast("Collections saved.", true);
+  } catch (e) {
+    toast(`Could not save the collections: ${e.message}`);
+  }
+  await refresh();
+}
+
 // ---------- linked folder ----------
 
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
@@ -900,8 +1079,13 @@ async function loadLinked() {
 
 // What the user should know before the current linked folder's samples leave the library.
 function leavingWarnings(f) {
+  const n = f.collections.length;
+  const collections = n
+    ? [`${plural(n, "collection")} ${n === 1 ? "contains" : "contain"} songs from this folder (${f.collections.join(", ")}). Those songs will be removed from ${n === 1 ? "it" : "them"}, and do not come back if you link the folder again.`]
+    : [];
   return [
     `${plural(f.samples, "sample")} from ${f.path} will leave the library. The files stay on your disk, and My Uploads is not affected.`,
+    ...collections,
     "Tags you edited are remembered: they come back if you link the same folder again.",
   ];
 }

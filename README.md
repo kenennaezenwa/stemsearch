@@ -62,6 +62,14 @@ To upload a whole folder from the command line: `python scripts/index_folder.py 
 
 Data from earlier versions is converted on the first start, with a backup in `data/backup-before-two-areas`. If you had several folders, the first one stays linked.
 
+### Collections
+
+A collection is a named list of songs, for example "Afrobeats ideas". It can mix songs from both areas, and a song can be in several collections. Each entry shows which area it comes from.
+
+- Collections only exist in StemSearch. Creating, renaming or deleting one changes nothing on disk and never deletes a song.
+- If you replace or unlink the linked folder, or a linked file is gone at the next rescan, those songs are removed from your collections. The confirmation tells you how many collections are affected.
+- If the linked folder can't be found at all, for example because a drive is not plugged in, everything is kept.
+
 ## API
 
 | Method | Path | What it does |
@@ -69,7 +77,7 @@ Data from earlier versions is converted on the first start, with a backup in `da
 | GET | `/health` | Status and number of indexed samples |
 | POST | `/samples?tags=drums,loop` | Copy a sample into My Uploads and analyse it |
 | POST | `/uploads/check` | Which of `{"names": [...]}` exist already in My Uploads |
-| GET | `/samples?area=uploads&bpm_min=120&bpm_max=130&key=A minor&tag=drums` | List samples matching filters (`area`: `uploads` or `linked`) |
+| GET | `/samples?area=uploads&bpm_min=120&bpm_max=130&key=A minor&tag=drums` | List samples matching filters (`area`: `uploads` or `linked`; `collection`: a collection id) |
 | GET | `/samples/{id}` | One sample's details |
 | GET | `/samples/{id}/audio` | Stream the audio from its original location (supports seeking) |
 | POST | `/samples/{id}/reveal` | Open the file's folder in Explorer or Finder, with the file selected |
@@ -78,6 +86,12 @@ Data from earlier versions is converted on the first start, with a backup in `da
 | GET | `/tags` | Every tag with its sample count, alphabetical |
 | GET | `/samples/{id}/similar?k=10` | Most similar samples (filters optional) |
 | POST | `/search?k=10` | Upload a clip and find the closest samples |
+| GET | `/collections` | Every collection with its number of samples from each area |
+| POST | `/collections` | Create one: `{"name": "Ideas"}` |
+| PATCH | `/collections/{id}` | Rename it: `{"name": "Best ideas"}` |
+| DELETE | `/collections/{id}` | Delete it (its samples stay) |
+| POST | `/collections/{id}/samples` | Add samples: `{"ids": ["..."]}` |
+| DELETE | `/collections/{id}/samples/{sample_id}` | Take a sample out |
 | GET | `/linked-folder` | The linked folder with its sample count, or `null` |
 | PUT | `/linked-folder` | Link a folder and scan it: `{"path": "/full/path"}`. 409 if one is linked already, unless `"replace": true` |
 | DELETE | `/linked-folder` | Unlink it (files stay on disk) |
