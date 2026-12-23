@@ -11,6 +11,22 @@ def upload(client, name, y, tags=""):
     return r.json()
 
 
+def test_root_serves_the_web_page(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    html = r.text
+    assert "<title>StemSearch</title>" in html
+    for element_id in ('id="drop"', 'id="library"', 'id="similar"', 'id="bpm-min"', 'id="key"', 'id="tag"'):
+        assert element_id in html
+
+
+def test_api_docs_still_available_and_page_not_in_schema(client):
+    assert client.get("/docs").status_code == 200
+    paths = client.get("/openapi.json").json()["paths"]
+    assert "/" not in paths and "/samples/{sample_id}/audio" in paths
+
+
 def test_health(client):
     assert client.get("/health").json()["status"] == "ok"
 

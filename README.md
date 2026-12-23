@@ -22,7 +22,9 @@ pip install -e ".[dev]"
 uvicorn stemsearch.api:app --reload
 ```
 
-Open http://localhost:8000/docs, then index a folder of samples:
+Open http://localhost:8000 for the web page: drag in samples, filter by BPM, key and tag, play them, and click **Find similar** on any sample. The interactive API docs are at http://localhost:8000/docs.
+
+To index a whole folder of samples from the command line:
 
 ```bash
 python scripts/index_folder.py ~/Music/Samples/Drums --tags drums
@@ -82,7 +84,8 @@ docker run -p 8000:8000 -v $(pwd)/data:/data stemsearch
 - [ ] **Benchmark:** measure retrieval quality (precision@10) on a labelled, openly licensed dataset (for example FreeSound or the NSynth instrument families)
 - [ ] **Learned embeddings:** swap the hand-built fingerprint for CLAP embeddings, and add **text search** ("dark atmospheric pad")
 - [ ] **PostgreSQL + pgvector** backend for scale, with Docker Compose
-- [ ] **Deploy** to a public URL with a simple web front end
+- [x] Simple web front end
+- [ ] **Deploy** to a public URL
 - [ ] Load test with Locust and report p95 search latency
 
 ## License

@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StemSearch</title>
+<style>
+  :root {
+    --bg: #0c0d11;
+    --panel: #15171e;
+    --panel-2: #1c1f28;
+    --border: #272b37;
+    --text: #e9eaf0;
+    --muted: #8a8fa1;
+    --accent: #8b5cf6;
+    --accent-hi: #a78bfa;
+    --match: #2dd4bf;
+    --danger: #f87171;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(1200px 600px at 10% -10%, #1d1631 0%, transparent 60%), var(--bg);
+    color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  .num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+
+  header {
+    display: flex; align-items: center; gap: 14px;
+    padding: 14px 24px; border-bottom: 1px solid var(--border);
+    background: rgba(12, 13, 17, 0.7); backdrop-filter: blur(8px);
+    position: sticky; top: 0; z-index: 5;
+  }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: 0.2px; }
+  .logo svg { color: var(--accent-hi); }
+  .badge { background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; color: var(--muted); font-size: 12px; }
+  header .spacer { flex: 1; }
+  header a { color: var(--muted); text-decoration: none; font-size: 13px; }
+  header a:hover { color: var(--text); }
+
+  .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; padding: 20px 24px; align-items: start; }
+  .layout.with-similar { grid-template-columns: 300px minmax(0, 1fr) 360px; }
+  @media (max-width: 1100px) {
+    .layout, .layout.with-similar { grid-template-columns: 1fr; }
+  }
+
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+  .card + .card { margin-top: 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-weight: 600; }
+
+  label.field { display: block; margin-bottom: 12px; }
+  label.field span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  input[type=text], input[type=number], select {
+    width: 100%; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .btn {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 6px 12px; cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: white; }
+  .btn.primary:hover { background: var(--accent-hi); }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { color: var(--danger); border-color: transparent; }
+  .btn.link { background: none; border: none; color: var(--muted); padding: 0; font-size: 12px; }
+  .btn.link:hover { color: var(--text); }
+
+  .drop {
+    border: 2px dashed var(--border); border-radius: var(--radius); padding: 26px 14px; text-align: center;
+    cursor: pointer; transition: border-color .15s, background .15s; margin-bottom: 12px;
+  }
+  .drop:hover, .drop:focus-visible { border-color: var(--accent); outline: none; }
+  .drop.over { border-color: var(--accent-hi); background: rgba(139, 92, 246, 0.08); }
+  .drop svg { color: var(--accent-hi); margin-bottom: 6px; }
+  .drop strong { display: block; margin-bottom: 2px; }
+
+  .queue { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
+  .queue li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; }
+  .queue .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .queue .status { flex-shrink: 0; color: var(--muted); }
+  .queue .ok { color: var(--match); }
+  .queue .err { color: var(--danger); max-width: 55%; text-align: right; }
+
+  .lib-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+  .lib-head h1 { margin: 0; font-size: 20px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tbody tr:hover { background: var(--panel-2); }
+  tbody tr.source { background: rgba(139, 92, 246, 0.12); }
+  td.file { max-width: 0; width: 40%; }
+  td.file div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td.actions { text-align: right; white-space: nowrap; }
+  td.key, td.bpm { white-space: nowrap; }
+  .tag { display: inline-block; background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; margin: 1px 2px 1px 0; font-size: 12px; color: var(--muted); }
+  .empty { text-align: center; padding: 48px 16px; color: var(--muted); }
+
+  .play {
+    width: 32px; height: 32px; border-radius: 50%; border: none; cursor: pointer; flex-shrink: 0;
+    background: var(--panel-2); color: var(--text); display: inline-grid; place-items: center;
+  }
+  .play:hover { background: var(--accent); }
+  .play.playing { background: var(--accent); box-shadow: 0 0 0 4px rgba(139, 92, 246, 0.25); }
+
+  .similar-head { display: flex; justify-content: space-between; align-items: start; gap: 8px; margin-bottom: 4px; }
+  .similar-head h2 { margin: 0; }
+  .similar-src { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 8px; }
+  .hits { list-style: none; margin: 0; padding: 0; }
+  .hit { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+  .hit .info { flex: 1; min-width: 0; }
+  .hit .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hit .meta { font-size: 12px; color: var(--muted); }
+  .bar { height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  .bar > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--match)); border-radius: 3px; }
+  .pct { font-size: 12px; color: var(--match); width: 40px; text-align: right; flex-shrink: 0; }
+  .note { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: #2a1717; border: 1px solid var(--danger); color: #fecaca;
+    padding: 10px 16px; border-radius: 8px; max-width: 90vw; z-index: 10;
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="2" y="9" width="3" height="6" rx="1.5"/><rect x="7" y="5" width="3" height="14" rx="1.5"/><rect x="12" y="2" width="3" height="20" rx="1.5"/><rect x="17" y="7" width="3" height="10" rx="1.5"/></svg>
+    StemSearch
+  </div>
+  <span class="badge num" id="count">0 samples</span>
+  <span class="spacer"></span>
+  <a href="/docs">API docs</a>
+</header>
+
+<main class="layout" id="layout">
+  <section>
+    <div class="card">
+      <h2>Add samples</h2>
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose audio files to upload">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/></svg>
+        <strong>Drop audio files here</strong>
+        <span class="muted">or click to browse · WAV, MP3, FLAC, OGG, AIFF</span>
+      </div>
+      <input type="file" id="file" multiple accept=".wav,.mp3,.flac,.ogg,.aiff,.aif" hidden>
+      <label class="field">
+        <span>Tags for this batch (optional, comma-separated)</span>
+        <input type="text" id="upload-tags" placeholder="drums, loop">
+      </label>
+      <ul class="queue" id="queue"></ul>
+    </div>
+
+    <div class="card">
+      <h2>Filter</h2>
+      <div class="row2">
+        <label class="field"><span>BPM from</span><input type="number" id="bpm-min" min="0" step="1" placeholder="any"></label>
+        <label class="field"><span>to</span><input type="number" id="bpm-max" min="0" step="1" placeholder="any"></label>
+      </div>
+      <label class="field"><span>Key</span><select id="key"><option value="">Any key</option></select></label>
+      <label class="field"><span>Tag</span><input type="text" id="tag" list="tag-list" placeholder="any"></label>
+      <datalist id="tag-list"></datalist>
+      <button class="btn link" id="clear">Clear filters</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="lib-head">
+      <h1>Library</h1>
+      <span class="muted num" id="shown"></span>
+    </div>
+    <table>
+      <thead><tr><th></th><th>File</th><th>BPM</th><th>Key</th><th>Tags</th><th></th></tr></thead>
+      <tbody id="library"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden></div>
+  </section>
+
+  <aside class="card" id="similar" hidden>
+    <div class="similar-head">
+      <h2>Similar to</h2>
+      <button class="btn link" id="close-similar" aria-label="Close similar results">Close ✕</button>
+    </div>
+    <div class="similar-src" id="similar-src"></div>
+    <p class="note" id="similar-note" hidden>Showing matches that fit your current filters.</p>
+    <ul class="hits" id="hits"></ul>
+    <div class="empty" id="hits-empty" hidden>No matches. Try clearing the filters.</div>
+  </aside>
+</main>
+
+<div class="toast" id="toast" role="alert" hidden></div>
+
+<script>
+"use strict";
+
+const ALLOWED = [".wav", ".mp3", ".flac", ".ogg", ".aiff", ".aif"];
+const PITCHES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const ICON_PLAY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>';
+const ICON_PAUSE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+
+const $ = (id) => document.getElementById(id);
+const player = new Audio();
+const state = { playingId: null, similarFor: null, samples: new Map() };
+
+// ---------- helpers ----------
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  for (const c of children) node.append(c);
+  return node;
+}
+
+async function api(path, options) {
+  const r = await fetch(path, options);
+  if (!r.ok) {
+    let msg = r.statusText;
+    try {
+      const body = await r.json();
+      msg = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+    } catch (_) { /* not JSON */ }
+    throw new Error(msg || `HTTP ${r.status}`);
+  }
+  return r.status === 204 ? null : r.json();
+}
+
+let toastTimer;
+function toast(message) {
+  const t = $("toast");
+  t.textContent = message;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
+}
+
+const fmtBpm = (bpm) => (bpm == null ? "—" : String(Math.round(bpm)));
+const fmtKey = (key) => key ?? "—";
+
+function filterParams() {
+  const p = new URLSearchParams();
+  const min = $("bpm-min").value, max = $("bpm-max").value;
+  const key = $("key").value, tag = $("tag").value.trim().toLowerCase();
+  if (min !== "") p.set("bpm_min", min);
+  if (max !== "") p.set("bpm_max", max);
+  if (key) p.set("key", key);
+  if (tag) p.set("tag", tag);
+  return p;
+}
+
+// ---------- playback ----------
+
+function playButton(sample) {
+  const b = el("button", { className: "play", type: "button" });
+  b.dataset.id = sample.id;
+  b.setAttribute("aria-label", `Play ${sample.filename}`);
+  b.innerHTML = ICON_PLAY;
+  b.addEventListener("click", () => togglePlay(sample.id));
+  if (state.playingId === sample.id && !player.paused) setPlayIcon(b, true);
+  return b;
+}
+
+function setPlayIcon(button, playing) {
+  button.classList.toggle("playing", playing);
+  button.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
+  const name = state.samples.get(button.dataset.id)?.filename ?? "sample";
+  button.setAttribute("aria-label", `${playing ? "Pause" : "Play"} ${name}`);
+}
+
+function refreshPlayButtons() {
+  for (const b of document.querySelectorAll(".play")) {
+    setPlayIcon(b, b.dataset.id === state.playingId && !player.paused);
+  }
+}
+
+function togglePlay(id) {
+  if (state.playingId === id && !player.paused) {
+    player.pause();
+    return;
+  }
+  if (state.playingId !== id) {
+    state.playingId = id;
+    player.src = `/samples/${encodeURIComponent(id)}/audio`;
+  }
+  player.play().catch((e) => toast(`Could not play: ${e.message}`));
+}
+
+function stopPlayback() {
+  player.pause();
+  player.removeAttribute("src");
+  player.load();
+  state.playingId = null;
+  refreshPlayButtons();
+}
+
+player.addEventListener("play", refreshPlayButtons);
+player.addEventListener("pause", refreshPlayButtons);
+player.addEventListener("ended", refreshPlayButtons);
+player.addEventListener("error", () => {
+  if (state.playingId) toast("Could not play this file in your browser.");
+  refreshPlayButtons();
+});
+
+// ---------- library ----------
+
+function libraryRow(s) {
+  const tags = el("td");
+  for (const t of s.tags) tags.append(el("span", { className: "tag", textContent: t }));
+
+  const similar = el("button", { className: "btn", type: "button", textContent: "Find similar" });
+  similar.addEventListener("click", () => showSimilar(s.id));
+
+  const del = el("button", { className: "btn ghost", type: "button", textContent: "✕", title: "Delete sample" });
+  del.setAttribute("aria-label", `Delete ${s.filename}`);
+  del.addEventListener("click", () => deleteSample(s));
+
+  const tr = el("tr", {},
+    el("td", {}, playButton(s)),
+    el("td", { className: "file" }, el("div", { textContent: s.filename, title: s.filename })),
+    el("td", { className: "bpm num", textContent: fmtBpm(s.bpm) }),
+    el("td", { className: "key", textContent: fmtKey(s.key) }),
+    tags,
+    el("td", { className: "actions" }, similar, del),
+  );
+  tr.dataset.id = s.id;
+  if (s.id === state.similarFor) tr.classList.add("source");
+  return tr;
+}
+
+async function loadLibrary() {
+  const params = filterParams();
+  let rows;
+  try {
+    rows = await api(`/samples?${params}`);
+  } catch (e) {
+    toast(`Could not load the library: ${e.message}`);
+    return;
+  }
+  for (const s of rows) state.samples.set(s.id, s);
+  $("library").replaceChildren(...rows.map(libraryRow));
+
+  const filtered = [...params.keys()].length > 0;
+  const empty = $("empty");
+  empty.hidden = rows.length > 0;
+  empty.textContent = filtered
+    ? "No samples match these filters."
+    : "Your library is empty. Drop some samples on the left to get started.";
+  $("shown").textContent = filtered ? `${rows.length} shown` : "";
+}
+
+async function loadOverview() {
+  // Unfiltered list: total count and the tag suggestions.
+  try {
+    const all = await api("/samples");
+    state.samples = new Map(all.map((s) => [s.id, s]));
+    $("count").textContent = `${all.length} sample${all.length === 1 ? "" : "s"}`;
+    const tags = [...new Set(all.flatMap((s) => s.tags))].sort();
+    $("tag-list").replaceChildren(...tags.map((t) => el("option", { value: t })));
+  } catch (e) {
+    toast(`Could not reach StemSearch: ${e.message}`);
+  }
+}
+
+async function refresh() {
+  await loadOverview();
+  await loadLibrary();
+  if (state.similarFor) await showSimilar(state.similarFor);
+}
+
+async function deleteSample(s) {
+  if (!confirm(`Delete "${s.filename}" from your library?`)) return;
+  try {
+    await api(`/samples/${encodeURIComponent(s.id)}`, { method: "DELETE" });
+  } catch (e) {
+    toast(`Could not delete: ${e.message}`);
+    return;
+  }
+  if (state.playingId === s.id) stopPlayback();
+  if (state.similarFor === s.id) closeSimilar();
+  await refresh();
+}
+
+// ---------- similar ----------
+
+function hitItem(h) {
+  const pct = Math.max(0, Math.min(1, h.similarity));
+  const bar = el("div", { className: "bar" }, el("div"));
+  bar.firstChild.style.width = `${(pct * 100).toFixed(1)}%`;
+  const meta = [fmtBpm(h.bpm) + " BPM", fmtKey(h.key), ...h.tags].join(" · ");
+  return el("li", { className: "hit" },
+    playButton(h),
+    el("div", { className: "info" },
+      el("div", { className: "name", textContent: h.filename, title: h.filename }),
+      el("div", { className: "meta num", textContent: meta }),
+      bar,
+    ),
+    el("span", { className: "pct num", textContent: `${Math.round(pct * 100)}%` }),
+  );
+}
+
+async function showSimilar(id) {
+  const source = state.samples.get(id);
+  const params = filterParams();
+  params.set("k", "10");
+  let hits;
+  try {
+    hits = await api(`/samples/${encodeURIComponent(id)}/similar?${params}`);
+  } catch (e) {
+    toast(`Could not find similar samples: ${e.message}`);
+    return;
+  }
+  for (const h of hits) state.samples.set(h.id, h);
+  state.similarFor = id;
+  $("similar-src").textContent = source ? source.filename : id;
+  $("similar-src").title = source ? source.filename : id;
+  $("similar-note").hidden = [...params.keys()].length <= 1;
+  $("hits").replaceChildren(...hits.map(hitItem));
+  $("hits-empty").hidden = hits.length > 0;
+  $("similar").hidden = false;
+  $("layout").classList.add("with-similar");
+  for (const tr of document.querySelectorAll("#library tr")) {
+    tr.classList.toggle("source", tr.dataset.id === id);
+  }
+  if (window.matchMedia("(max-width: 1100px)").matches) {
+    $("similar").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+function closeSimilar() {
+  state.similarFor = null;
+  $("similar").hidden = true;
+  $("layout").classList.remove("with-similar");
+  for (const tr of document.querySelectorAll("#library tr.source")) tr.classList.remove("source");
+}
+
+$("close-similar").addEventListener("click", closeSimilar);
+
+// ---------- upload ----------
+
+async function uploadFiles(files) {
+  const tags = $("upload-tags").value;
+  const queue = $("queue");
+  let added = 0;
+  for (const file of files) {
+    const status = el("span", { className: "status", textContent: "Waiting…" });
+    queue.prepend(el("li", {}, el("span", { className: "name", textContent: file.name, title: file.name }), status));
+    file._status = status;
+  }
+  for (const file of files) {
+    const status = file._status;
+    const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+    if (!ALLOWED.includes(ext)) {
+      status.className = "status err";
+      status.textContent = "Not an audio file";
+      continue;
+    }
+    status.textContent = "Analysing…";
+    const form = new FormData();
+    form.append("file", file, file.name);
+    try {
+      const s = await api(`/samples?${new URLSearchParams({ tags })}`, { method: "POST", body: form });
+      status.className = "status ok num";
+      status.textContent = `${fmtBpm(s.bpm)} BPM · ${fmtKey(s.key)}`;
+      added++;
+    } catch (e) {
+      status.className = "status err";
+      status.textContent = e.message;
+      status.title = e.message;
+    }
+  }
+  if (added) await refresh();
+}
+
+const drop = $("drop"), picker = $("file");
+drop.addEventListener("click", () => picker.click());
+drop.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picker.click(); }
+});
+picker.addEventListener("change", () => {
+  if (picker.files.length) uploadFiles([...picker.files]);
+  picker.value = "";
+});
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  drop.classList.remove("over");
+  if (e.dataTransfer.files.length) uploadFiles([...e.dataTransfer.files]);
+});
+// A file dropped anywhere else must not make the browser navigate away from the page.
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+
+// ---------- filters ----------
+
+for (const tonic of PITCHES) {
+  for (const mode of ["major", "minor"]) {
+    const k = `${tonic} ${mode}`;
+    $("key").append(el("option", { value: k, textContent: k }));
+  }
+}
+
+let filterTimer;
+function onFilterChange() {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(async () => {
+    await loadLibrary();
+    if (state.similarFor) await showSimilar(state.similarFor);
+  }, 250);
+}
+for (const id of ["bpm-min", "bpm-max", "key", "tag"]) {
+  $(id).addEventListener("input", onFilterChange);
+}
+$("clear").addEventListener("click", () => {
+  for (const id of ["bpm-min", "bpm-max", "key", "tag"]) $(id).value = "";
+  onFilterChange();
+});
+
+refresh();
+</script>
+</body>
+</html>

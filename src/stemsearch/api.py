@@ -25,6 +25,7 @@ MEDIA_TYPES = {
     ".aif": "audio/aiff",
 }
 ALLOWED = set(MEDIA_TYPES)
+STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_MAX_MB = 50.0
 
 
@@ -74,6 +75,10 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     def _hits(results):
         return [{**asdict(s), "similarity": round(score, 4)} for s, score in results]
+
+    @app.get("/", include_in_schema=False)
+    def web_page():
+        return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
 
     @app.get("/health")
     def health():
