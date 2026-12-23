@@ -4,6 +4,9 @@
 
 **A search engine for music samples and loops.** Upload your sample packs once. Then find sounds that are *similar* to one you like, or filter by tempo and key, instead of scrolling through folders.
 
+![StemSearch web page: a sample library with BPM, key and tags, and a "Similar to" panel ranking the closest matches](docs/screenshot.png)
+*Find similar: pick a loop and get the closest matches from your library, ranked by sound, with BPM, key and tags.*
+
 I make music in FL Studio, and I built this because digging through thousands of one-shots and loops to find "something like this, but at 140 BPM in A minor" takes longer than making the track.
 
 ## What it does
