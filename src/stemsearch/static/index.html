@@ -42,23 +42,25 @@
   header a { color: var(--muted); text-decoration: none; font-size: 13px; }
   header a:hover { color: var(--text); }
 
-  .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; padding: 20px 24px; align-items: start; }
-  .layout.with-similar { grid-template-columns: 300px minmax(0, 1fr) 360px; }
-  @media (max-width: 1100px) {
+  .layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 20px; padding: 20px 24px; align-items: start; }
+  .layout.with-similar { grid-template-columns: 340px minmax(0, 1fr) 360px; }
+  @media (max-width: 1150px) {
     .layout, .layout.with-similar { grid-template-columns: 1fr; }
   }
 
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
   .card + .card { margin-top: 16px; }
   .card h2 { margin: 0 0 12px; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-weight: 600; }
+  h3 { margin: 16px 0 8px; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; }
 
   label.field { display: block; margin-bottom: 12px; }
-  label.field span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .field-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
   input[type=text], input[type=number], select {
     width: 100%; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
     padding: 8px 10px; outline: none;
   }
   input:focus, select:focus { border-color: var(--accent); }
+  input:disabled { opacity: 0.6; }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
   .btn {
@@ -66,28 +68,45 @@
     padding: 6px 12px; cursor: pointer; white-space: nowrap;
   }
   .btn:hover { border-color: var(--accent); }
+  .btn:disabled { opacity: 0.5; cursor: default; border-color: var(--border); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: white; }
-  .btn.primary:hover { background: var(--accent-hi); }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-hi); }
+  .btn.wide { width: 100%; padding: 9px 12px; margin-top: 12px; font-weight: 600; }
   .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
   .btn.ghost:hover { color: var(--danger); border-color: transparent; }
   .btn.link { background: none; border: none; color: var(--muted); padding: 0; font-size: 12px; }
   .btn.link:hover { color: var(--text); }
 
   .drop {
-    border: 2px dashed var(--border); border-radius: var(--radius); padding: 26px 14px; text-align: center;
-    cursor: pointer; transition: border-color .15s, background .15s; margin-bottom: 12px;
+    border: 2px dashed var(--border); border-radius: var(--radius); padding: 22px 14px; text-align: center;
+    cursor: pointer; transition: border-color .15s, background .15s;
   }
   .drop:hover, .drop:focus-visible { border-color: var(--accent); outline: none; }
   .drop.over { border-color: var(--accent-hi); background: rgba(139, 92, 246, 0.08); }
   .drop svg { color: var(--accent-hi); margin-bottom: 6px; }
   .drop strong { display: block; margin-bottom: 2px; }
 
-  .queue { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
-  .queue li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; }
-  .queue .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .queue .status { flex-shrink: 0; color: var(--muted); }
-  .queue .ok { color: var(--match); }
-  .queue .err { color: var(--danger); max-width: 55%; text-align: right; }
+  /* tag picker: a text box plus clickable chips of existing tags */
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; max-height: 72px; overflow: auto; }
+  .chip {
+    background: transparent; border: 1px solid var(--border); border-radius: 999px;
+    padding: 1px 9px; font-size: 12px; color: var(--muted); cursor: pointer;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--text); }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: white; }
+
+  .pending { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; }
+  .pending li { padding: 10px 0; border-top: 1px solid var(--border); }
+  .pending .top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .pending .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .pending .status { flex-shrink: 0; font-size: 12px; color: var(--muted); }
+  .pending .status.ok { color: var(--match); }
+  .pending .status.err { color: var(--danger); flex-shrink: 1; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pending .remove { padding: 0 6px; }
+  .pending .locked { opacity: 0.55; pointer-events: none; }
+  .pending .done-tags { font-size: 12px; color: var(--muted); }
+  .progress { height: 3px; background: var(--panel-2); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+  .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
 
   .lib-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
   .lib-head h1 { margin: 0; font-size: 20px; }
@@ -96,10 +115,15 @@
   td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
   tbody tr:hover { background: var(--panel-2); }
   tbody tr.source { background: rgba(139, 92, 246, 0.12); }
-  td.file { max-width: 0; width: 40%; }
+  td.file { max-width: 0; width: 34%; }
   td.file div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   td.actions { text-align: right; white-space: nowrap; }
   td.key, td.bpm { white-space: nowrap; }
+  td.tags { min-width: 160px; cursor: pointer; border-radius: 6px; }
+  td.tags:hover:not(.editing), td.tags:focus-visible { outline: 1px dashed var(--accent); outline-offset: -4px; }
+  td.tags.editing { cursor: default; min-width: 260px; }
+  .add-tags { font-size: 12px; color: var(--muted); }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
   .tag { display: inline-block; background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; margin: 1px 2px 1px 0; font-size: 12px; color: var(--muted); }
   .empty { text-align: center; padding: 48px 16px; color: var(--muted); }
 
@@ -146,28 +170,33 @@
   <section>
     <div class="card">
       <h2>Add samples</h2>
-      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose audio files to upload">
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose audio files to add">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/></svg>
         <strong>Drop audio files here</strong>
         <span class="muted">or click to browse · WAV, MP3, FLAC, OGG, AIFF</span>
       </div>
       <input type="file" id="file" multiple accept=".wav,.mp3,.flac,.ogg,.aiff,.aif" hidden>
-      <label class="field">
-        <span>Tags for this batch (optional, comma-separated)</span>
-        <input type="text" id="upload-tags" placeholder="drums, loop">
-      </label>
-      <ul class="queue" id="queue"></ul>
+
+      <div id="staging" hidden>
+        <div id="apply-all-wrap">
+          <h3>Apply tags to all</h3>
+          <div id="apply-all"></div>
+          <div class="hint">Tags here are added to every file waiting below.</div>
+        </div>
+        <h3><span id="ready-title">Ready to upload</span><button class="btn link" id="clear-finished" hidden>Clear finished</button></h3>
+        <ul class="pending" id="pending"></ul>
+        <button class="btn primary wide" id="upload" disabled>Upload</button>
+      </div>
     </div>
 
     <div class="card">
       <h2>Filter</h2>
       <div class="row2">
-        <label class="field"><span>BPM from</span><input type="number" id="bpm-min" min="0" step="1" placeholder="any"></label>
-        <label class="field"><span>to</span><input type="number" id="bpm-max" min="0" step="1" placeholder="any"></label>
+        <label class="field"><span class="field-label">BPM from</span><input type="number" id="bpm-min" min="0" step="1" placeholder="any"></label>
+        <label class="field"><span class="field-label">to</span><input type="number" id="bpm-max" min="0" step="1" placeholder="any"></label>
       </div>
-      <label class="field"><span>Key</span><select id="key"><option value="">Any key</option></select></label>
-      <label class="field"><span>Tag</span><input type="text" id="tag" list="tag-list" placeholder="any"></label>
-      <datalist id="tag-list"></datalist>
+      <label class="field"><span class="field-label">Key</span><select id="key"><option value="">Any key</option></select></label>
+      <label class="field"><span class="field-label">Tag</span><select id="tag"><option value="">Any tag</option></select></label>
       <button class="btn link" id="clear">Clear filters</button>
     </div>
   </section>
@@ -208,7 +237,15 @@ const ICON_PAUSE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="curren
 
 const $ = (id) => document.getElementById(id);
 const player = new Audio();
-const state = { playingId: null, similarFor: null, samples: new Map() };
+const state = {
+  playingId: null,
+  similarFor: null,
+  samples: new Map(),
+  tags: [],          // [{tag, count}] from GET /tags, alphabetical
+  editing: null,     // {id, cancel} while a library row's tags are being edited
+  pending: [],       // files waiting in "Ready to upload"
+  uploading: false,
+};
 
 // ---------- helpers ----------
 
@@ -219,17 +256,38 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+function errorMessage(body, fallback) {
+  if (body && typeof body.detail === "string") return body.detail;
+  if (body && Array.isArray(body.detail)) return body.detail.map((d) => d.msg).join("; ");
+  return fallback;
+}
+
 async function api(path, options) {
   const r = await fetch(path, options);
   if (!r.ok) {
-    let msg = r.statusText;
-    try {
-      const body = await r.json();
-      msg = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
-    } catch (_) { /* not JSON */ }
-    throw new Error(msg || `HTTP ${r.status}`);
+    let body = null;
+    try { body = await r.json(); } catch (_) { /* not JSON */ }
+    throw new Error(errorMessage(body, r.statusText || `HTTP ${r.status}`));
   }
   return r.status === 204 ? null : r.json();
+}
+
+// fetch() cannot report upload progress, so uploads use XMLHttpRequest.
+function uploadWithProgress(url, form, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.responseType = "json";
+    xhr.upload.addEventListener("progress", (e) => {
+      if (e.lengthComputable) onProgress(e.loaded / e.total);
+    });
+    xhr.addEventListener("load", () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response);
+      else reject(new Error(errorMessage(xhr.response, `HTTP ${xhr.status}`)));
+    });
+    xhr.addEventListener("error", () => reject(new Error("network error")));
+    xhr.send(form);
+  });
 }
 
 let toastTimer;
@@ -244,15 +302,100 @@ function toast(message) {
 const fmtBpm = (bpm) => (bpm == null ? "—" : String(Math.round(bpm)));
 const fmtKey = (key) => key ?? "—";
 
+// Same rules as the server: lowercase, trim, drop empties and duplicates.
+function parseTags(text) {
+  const out = [];
+  for (const raw of text.split(",")) {
+    const t = raw.trim().toLowerCase();
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
 function filterParams() {
   const p = new URLSearchParams();
   const min = $("bpm-min").value, max = $("bpm-max").value;
-  const key = $("key").value, tag = $("tag").value.trim().toLowerCase();
+  const key = $("key").value, tag = $("tag").value;
   if (min !== "") p.set("bpm_min", min);
   if (max !== "") p.set("bpm_max", max);
   if (key) p.set("key", key);
   if (tag) p.set("tag", tag);
   return p;
+}
+
+// ---------- tag picker ----------
+// A text box (comma-separated) plus a chip for every tag in the library.
+// The text box is the source of truth; chips toggle a tag in it and light up when it is there.
+
+function tagEditor({ value = [], placeholder = "add tags, comma-separated", label = "Tags", onEnter, onEscape, onCommit } = {}) {
+  const input = el("input", { type: "text", placeholder, value: value.join(", ") });
+  input.setAttribute("aria-label", label);
+  const chips = el("div", { className: "chips" });
+  const root = el("div", { className: "tag-editor" }, input, chips);
+
+  const editor = {
+    root,
+    input,
+    get: () => parseTags(input.value),
+    set(tags) {
+      input.value = tags.join(", ");
+      renderChips();
+    },
+    renderChips,
+  };
+
+  function renderChips() {
+    const selected = new Set(editor.get());
+    chips.replaceChildren(...state.tags.map(({ tag, count }) => {
+      const on = selected.has(tag);
+      const chip = el("button", { type: "button", className: on ? "chip on" : "chip", textContent: `${tag} (${count})` });
+      chip.setAttribute("aria-pressed", String(on));
+      chip.addEventListener("click", () => {
+        const current = editor.get();
+        editor.set(current.includes(tag) ? current.filter((t) => t !== tag) : [...current, tag]);
+        onCommit?.();
+        input.focus(); // so Enter saves instead of toggling the chip again
+      });
+      return chip;
+    }));
+    chips.hidden = state.tags.length === 0;
+  }
+
+  input.addEventListener("input", renderChips);
+  input.addEventListener("change", () => onCommit?.());
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); onEnter?.(); }
+    else if (e.key === "Escape") { e.preventDefault(); onEscape?.(); }
+  });
+  root._editor = editor;
+  renderChips();
+  return editor;
+}
+
+function renderAllChips() {
+  for (const node of document.querySelectorAll(".tag-editor")) node._editor.renderChips();
+}
+
+function renderTagFilter() {
+  const select = $("tag");
+  const current = select.value;
+  const options = state.tags.map(({ tag, count }) => el("option", { value: tag, textContent: `${tag} (${count})` }));
+  select.replaceChildren(el("option", { value: "", textContent: "Any tag" }), ...options);
+  const stillThere = state.tags.some((t) => t.tag === current);
+  select.value = stillThere ? current : "";
+  return current !== "" && !stillThere; // true if the active tag filter just vanished
+}
+
+async function loadTags() {
+  try {
+    state.tags = await api("/tags");
+  } catch (e) {
+    toast(`Could not load tags: ${e.message}`);
+    return false;
+  }
+  const filterReset = renderTagFilter();
+  renderAllChips();
+  return filterReset;
 }
 
 // ---------- playback ----------
@@ -310,10 +453,62 @@ player.addEventListener("error", () => {
 
 // ---------- library ----------
 
-function libraryRow(s) {
-  const tags = el("td");
-  for (const t of s.tags) tags.append(el("span", { className: "tag", textContent: t }));
+function tagsCell(s) {
+  const td = el("td", { className: "tags", tabIndex: 0, title: "Click to edit tags" });
+  td.setAttribute("role", "button");
+  td.setAttribute("aria-label", `Edit tags for ${s.filename}`);
+  if (s.tags.length) {
+    for (const t of s.tags) td.append(el("span", { className: "tag", textContent: t }));
+  } else {
+    td.append(el("span", { className: "add-tags", textContent: "+ add tags" }));
+  }
+  const open = () => { if (!td.classList.contains("editing")) openTagEdit(td, s); };
+  td.addEventListener("click", open);
+  td.addEventListener("keydown", (e) => {
+    if (e.target === td && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(); }
+  });
+  return td;
+}
 
+function openTagEdit(td, s) {
+  state.editing?.cancel();
+  const editor = tagEditor({ value: s.tags, label: `Tags for ${s.filename}`, onEnter: save, onEscape: cancel });
+  td.classList.add("editing");
+  td.removeAttribute("role");
+  td.removeAttribute("title");
+  td.replaceChildren(editor.root, el("div", { className: "hint", textContent: "Enter to save · Esc to cancel" }));
+  editor.input.focus();
+  state.editing = { id: s.id, cancel };
+
+  let saving = false;
+  async function save() {
+    if (saving) return;
+    saving = true;
+    editor.input.disabled = true;
+    try {
+      await api(`/samples/${encodeURIComponent(s.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tags: editor.get() }),
+      });
+    } catch (e) {
+      toast(`Could not save tags: ${e.message}`);
+      saving = false;
+      editor.input.disabled = false;
+      editor.input.focus();
+      return;
+    }
+    state.editing = null;
+    await refresh();
+  }
+
+  function cancel() {
+    state.editing = null;
+    td.closest("tr")?.replaceWith(libraryRow(s));
+  }
+}
+
+function libraryRow(s) {
   const similar = el("button", { className: "btn", type: "button", textContent: "Find similar" });
   similar.addEventListener("click", () => showSimilar(s.id));
 
@@ -326,7 +521,7 @@ function libraryRow(s) {
     el("td", { className: "file" }, el("div", { textContent: s.filename, title: s.filename })),
     el("td", { className: "bpm num", textContent: fmtBpm(s.bpm) }),
     el("td", { className: "key", textContent: fmtKey(s.key) }),
-    tags,
+    tagsCell(s),
     el("td", { className: "actions" }, similar, del),
   );
   tr.dataset.id = s.id;
@@ -344,7 +539,11 @@ async function loadLibrary() {
     return;
   }
   for (const s of rows) state.samples.set(s.id, s);
-  $("library").replaceChildren(...rows.map(libraryRow));
+
+  // Keep a row whose tags are being edited, so a refresh doesn't throw away the edit.
+  const editingRow = state.editing && [...$("library").rows].find((tr) => tr.dataset.id === state.editing.id);
+  if (state.editing && !rows.some((s) => s.id === state.editing.id)) state.editing = null;
+  $("library").replaceChildren(...rows.map((s) => (editingRow && s.id === state.editing?.id ? editingRow : libraryRow(s))));
 
   const filtered = [...params.keys()].length > 0;
   const empty = $("empty");
@@ -355,21 +554,17 @@ async function loadLibrary() {
   $("shown").textContent = filtered ? `${rows.length} shown` : "";
 }
 
-async function loadOverview() {
-  // Unfiltered list: total count and the tag suggestions.
+async function loadCount() {
   try {
-    const all = await api("/samples");
-    state.samples = new Map(all.map((s) => [s.id, s]));
-    $("count").textContent = `${all.length} sample${all.length === 1 ? "" : "s"}`;
-    const tags = [...new Set(all.flatMap((s) => s.tags))].sort();
-    $("tag-list").replaceChildren(...tags.map((t) => el("option", { value: t })));
+    const { samples } = await api("/health");
+    $("count").textContent = `${samples} sample${samples === 1 ? "" : "s"}`;
   } catch (e) {
     toast(`Could not reach StemSearch: ${e.message}`);
   }
 }
 
 async function refresh() {
-  await loadOverview();
+  await Promise.all([loadCount(), loadTags()]);
   await loadLibrary();
   if (state.similarFor) await showSimilar(state.similarFor);
 }
@@ -384,6 +579,7 @@ async function deleteSample(s) {
   }
   if (state.playingId === s.id) stopPlayback();
   if (state.similarFor === s.id) closeSimilar();
+  if (state.editing?.id === s.id) state.editing = null;
   await refresh();
 }
 
@@ -425,10 +621,8 @@ async function showSimilar(id) {
   $("hits-empty").hidden = hits.length > 0;
   $("similar").hidden = false;
   $("layout").classList.add("with-similar");
-  for (const tr of document.querySelectorAll("#library tr")) {
-    tr.classList.toggle("source", tr.dataset.id === id);
-  }
-  if (window.matchMedia("(max-width: 1100px)").matches) {
+  for (const tr of $("library").rows) tr.classList.toggle("source", tr.dataset.id === id);
+  if (window.matchMedia("(max-width: 1150px)").matches) {
     $("similar").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
@@ -437,46 +631,134 @@ function closeSimilar() {
   state.similarFor = null;
   $("similar").hidden = true;
   $("layout").classList.remove("with-similar");
-  for (const tr of document.querySelectorAll("#library tr.source")) tr.classList.remove("source");
+  for (const tr of $("library").rows) tr.classList.remove("source");
 }
 
 $("close-similar").addEventListener("click", closeSimilar);
 
-// ---------- upload ----------
+// ---------- upload: stage files, tag them, then upload ----------
 
-async function uploadFiles(files) {
-  const tags = $("upload-tags").value;
-  const queue = $("queue");
-  let added = 0;
-  for (const file of files) {
-    const status = el("span", { className: "status", textContent: "Waiting…" });
-    queue.prepend(el("li", {}, el("span", { className: "name", textContent: file.name, title: file.name }), status));
-    file._status = status;
+const applyAll = tagEditor({ placeholder: "e.g. drums, loop", label: "Apply tags to all", onCommit: applyAllTags, onEnter: applyAllTags });
+$("apply-all").append(applyAll.root);
+let appliedToAll = [];
+
+// Push changes in the "Apply tags to all" box to every waiting file:
+// tags added there are added to each file, tags removed there are removed from each file.
+function applyAllTags() {
+  const now = applyAll.get();
+  const added = now.filter((t) => !appliedToAll.includes(t));
+  const removed = appliedToAll.filter((t) => !now.includes(t));
+  for (const item of state.pending) {
+    if (item.status !== "ready") continue;
+    const tags = item.editor.get().filter((t) => !removed.includes(t));
+    for (const t of added) if (!tags.includes(t)) tags.push(t);
+    item.editor.set(tags);
   }
+  appliedToAll = now;
+}
+
+function stageFiles(files) {
+  applyAllTags();
+  const skipped = [];
   for (const file of files) {
-    const status = file._status;
-    const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-    if (!ALLOWED.includes(ext)) {
-      status.className = "status err";
-      status.textContent = "Not an audio file";
-      continue;
-    }
-    status.textContent = "Analysing…";
+    const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase() : "";
+    if (!ALLOWED.includes(ext)) { skipped.push(file.name); continue; }
+    state.pending.push(pendingItem(file));
+  }
+  if (skipped.length) toast(`Skipped (not an audio file): ${skipped.join(", ")}`);
+  renderPending();
+}
+
+function pendingItem(file) {
+  const item = { file, status: "ready" };
+  item.editor = tagEditor({ value: appliedToAll, label: `Tags for ${file.name}` });
+  item.statusEl = el("span", { className: "status" });
+  item.remove = el("button", { className: "btn ghost remove", type: "button", textContent: "×", title: "Remove from list" });
+  item.remove.setAttribute("aria-label", `Remove ${file.name}`);
+  item.remove.addEventListener("click", () => {
+    state.pending = state.pending.filter((p) => p !== item);
+    renderPending();
+  });
+  item.progress = el("div", { className: "progress", hidden: true }, el("div"));
+  item.body = el("div", {}, item.editor.root);
+  item.node = el("li", {},
+    el("div", { className: "top" }, el("span", { className: "name", textContent: file.name, title: file.name }), item.statusEl, item.remove),
+    item.body,
+    item.progress,
+  );
+  return item;
+}
+
+function setItemStatus(item, status, text, cls = "") {
+  item.status = status;
+  item.statusEl.className = `status ${cls}`.trim();
+  item.statusEl.textContent = text;
+  item.statusEl.title = text;
+}
+
+function renderPending() {
+  const items = state.pending;
+  const ready = items.filter((i) => i.status === "ready").length;
+  const finished = items.filter((i) => i.status === "done" || i.status === "error").length;
+  $("staging").hidden = items.length === 0;
+  $("apply-all-wrap").hidden = ready === 0;
+  $("pending").replaceChildren(...items.map((i) => i.node));
+  $("ready-title").textContent = ready ? `Ready to upload (${ready})` : "Uploads";
+  $("clear-finished").hidden = finished === 0 || state.uploading;
+  const upload = $("upload");
+  upload.hidden = ready === 0 && !state.uploading;
+  upload.disabled = ready === 0 || state.uploading;
+  upload.textContent = state.uploading ? "Uploading…" : `Upload ${ready} file${ready === 1 ? "" : "s"}`;
+  for (const i of items) i.remove.hidden = i.status === "uploading" || state.uploading;
+}
+
+async function uploadAll() {
+  applyAllTags();
+  const batch = state.pending.filter((i) => i.status === "ready");
+  if (!batch.length) return;
+  state.uploading = true;
+  for (const item of batch) {
+    item.body.classList.add("locked");
+    item.editor.input.disabled = true;
+    setItemStatus(item, "queued", "Waiting…");
+  }
+  renderPending();
+
+  let added = 0;
+  for (const item of batch) {
+    const tags = item.editor.get();
+    const bar = item.progress.firstChild;
+    item.progress.hidden = false;
+    bar.style.width = "0%";
+    setItemStatus(item, "uploading", "Uploading 0%");
     const form = new FormData();
-    form.append("file", file, file.name);
+    form.append("file", item.file, item.file.name);
     try {
-      const s = await api(`/samples?${new URLSearchParams({ tags })}`, { method: "POST", body: form });
-      status.className = "status ok num";
-      status.textContent = `${fmtBpm(s.bpm)} BPM · ${fmtKey(s.key)}`;
+      const s = await uploadWithProgress(`/samples?${new URLSearchParams({ tags: tags.join(",") })}`, form, (f) => {
+        bar.style.width = `${Math.round(f * 100)}%`;
+        setItemStatus(item, "uploading", f < 1 ? `Uploading ${Math.round(f * 100)}%` : "Analysing…");
+      });
+      setItemStatus(item, "done", `${fmtBpm(s.bpm)} BPM · ${fmtKey(s.key)}`, "ok num");
+      item.body.replaceChildren(el("div", { className: "done-tags", textContent: s.tags.length ? s.tags.join(", ") : "no tags" }));
       added++;
     } catch (e) {
-      status.className = "status err";
-      status.textContent = e.message;
-      status.title = e.message;
+      setItemStatus(item, "error", e.message, "err");
+      item.body.replaceChildren();
     }
+    item.body.classList.remove("locked");
+    item.progress.hidden = true;
+    renderPending();
+    if (added) await refresh(); // new tags show up in chips and the filter straight away
   }
-  if (added) await refresh();
+  state.uploading = false;
+  renderPending();
 }
+
+$("upload").addEventListener("click", uploadAll);
+$("clear-finished").addEventListener("click", () => {
+  state.pending = state.pending.filter((i) => i.status !== "done" && i.status !== "error");
+  renderPending();
+});
 
 const drop = $("drop"), picker = $("file");
 drop.addEventListener("click", () => picker.click());
@@ -484,7 +766,7 @@ drop.addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picker.click(); }
 });
 picker.addEventListener("change", () => {
-  if (picker.files.length) uploadFiles([...picker.files]);
+  if (picker.files.length) stageFiles([...picker.files]);
   picker.value = "";
 });
 drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
@@ -492,7 +774,7 @@ drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => {
   e.preventDefault();
   drop.classList.remove("over");
-  if (e.dataTransfer.files.length) uploadFiles([...e.dataTransfer.files]);
+  if (e.dataTransfer.files.length) stageFiles([...e.dataTransfer.files]);
 });
 // A file dropped anywhere else must not make the browser navigate away from the page.
 window.addEventListener("dragover", (e) => e.preventDefault());

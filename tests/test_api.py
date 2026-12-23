@@ -17,8 +17,10 @@ def test_root_serves_the_web_page(client):
     assert r.headers["content-type"].startswith("text/html")
     html = r.text
     assert "<title>StemSearch</title>" in html
-    for element_id in ('id="drop"', 'id="library"', 'id="similar"', 'id="bpm-min"', 'id="key"', 'id="tag"'):
+    for element_id in ('id="drop"', 'id="library"', 'id="similar"', 'id="bpm-min"', 'id="key"', 'id="tag"',
+                       'id="apply-all"', 'id="pending"', 'id="upload"'):
         assert element_id in html
+    assert '"/tags"' in html and '"PATCH"' in html
 
 
 def test_api_docs_still_available_and_page_not_in_schema(client):
