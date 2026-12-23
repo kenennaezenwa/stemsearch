@@ -10,10 +10,21 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
+
+
+def normalize_tags(tags) -> list[str]:
+    """Lowercase and trim each tag, drop empty ones and duplicates, keep first-seen order."""
+    seen: dict[str, None] = {}
+    for t in tags or []:
+        t = t.strip().lower()
+        if t:
+            seen.setdefault(t, None)
+    return list(seen)
 
 
 @dataclass
@@ -42,7 +53,7 @@ class MemoryIndex:
     def add(self, filename: str, duration: float, bpm, key, vector: np.ndarray, tags=None) -> Sample:
         if vector.shape != (self.dim,):
             raise ValueError(f"expected vector of shape ({self.dim},), got {vector.shape}")
-        sample = Sample(uuid.uuid4().hex[:12], filename, duration, bpm, key, list(tags or []))
+        sample = Sample(uuid.uuid4().hex[:12], filename, duration, bpm, key, normalize_tags(tags))
         with self._lock:
             self._samples.append(sample)
             self._vectors = np.vstack([self._vectors, vector.astype(np.float32)])
@@ -59,6 +70,20 @@ class MemoryIndex:
                     self._save()
                     return True
         return False
+
+    def set_tags(self, sample_id: str, tags) -> Sample | None:
+        """Replace a sample's tags (normalised). Returns None if the id is unknown."""
+        with self._lock:
+            s = self.get(sample_id)
+            if s is not None:
+                s.tags = normalize_tags(tags)
+                self._save()
+        return s
+
+    def tag_counts(self) -> list[tuple[str, int]]:
+        """Every tag in the library with how many samples carry it, sorted alphabetically."""
+        counts = Counter(t for s in self._samples for t in s.tags)
+        return sorted(counts.items())
 
     def get(self, sample_id: str) -> Sample | None:
         return next((s for s in self._samples if s.id == sample_id), None)

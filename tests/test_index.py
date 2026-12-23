@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from stemsearch.index import MemoryIndex
+from stemsearch.index import MemoryIndex, normalize_tags
 
 
 def unit(v):
@@ -48,3 +48,24 @@ def test_remove_unknown_id_returns_false():
     idx = MemoryIndex(3)
     idx.add("a.wav", 1.0, None, None, unit([1, 0, 0]))
     assert idx.remove("nope") is False and len(idx) == 1
+
+
+def test_normalize_tags():
+    assert normalize_tags([" Drums", "loop", "drums ", "", "  ", "LOOP", "808"]) == ["drums", "loop", "808"]
+    assert normalize_tags(None) == []
+
+
+def test_set_tags_replaces_and_persists(tmp_path):
+    idx = MemoryIndex(3, path=tmp_path)
+    s = idx.add("a.wav", 1.0, None, None, unit([1, 0, 0]), tags=["old"])
+    assert idx.set_tags(s.id, ["Beat", "beat", " dark "]).tags == ["beat", "dark"]
+    assert MemoryIndex(3, path=tmp_path).get(s.id).tags == ["beat", "dark"]
+    assert idx.set_tags("nope", ["x"]) is None
+
+
+def test_tag_counts_sorted_alphabetically():
+    idx = MemoryIndex(3)
+    idx.add("a.wav", 1.0, None, None, unit([1, 0, 0]), tags=["pad", "dark"])
+    idx.add("b.wav", 1.0, None, None, unit([0, 1, 0]), tags=["drums", "dark"])
+    idx.add("c.wav", 1.0, None, None, unit([0, 0, 1]))
+    assert idx.tag_counts() == [("dark", 2), ("drums", 1), ("pad", 1)]

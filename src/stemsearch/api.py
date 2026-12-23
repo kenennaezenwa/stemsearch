@@ -11,6 +11,7 @@ from pathlib import Path
 import librosa
 from fastapi import FastAPI, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from . import __version__
 from .analysis import EMBEDDING_DIM, analyse, load
@@ -38,6 +39,10 @@ def _max_mb() -> float:
     if value <= 0:
         raise ValueError(f"STEMSEARCH_MAX_MB must be positive, got {raw!r}")
     return value
+
+
+class TagsUpdate(BaseModel):
+    tags: list[str] = Field(max_length=50, description="replaces the sample's tags; lowercased, trimmed, de-duplicated")
 
 
 def create_app(data_dir: str | None = None) -> FastAPI:
@@ -88,7 +93,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     def add_sample(file: UploadFile = File(...), tags: str = Query("", description="comma-separated")):
         tmp, a = _analyse_upload(file)
         sample = index.add(file.filename, a.duration, a.bpm, a.key, a.vector,
-                           tags=[t.strip().lower() for t in tags.split(",") if t.strip()])
+                           tags=tags.split(","))
         shutil.move(tmp, audio_dir / f"{sample.id}{tmp.suffix}")
         return asdict(sample)
 
@@ -106,6 +111,19 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     def _audio_path(sample_id: str) -> Path | None:
         return next((p for p in audio_dir.glob(f"{sample_id}.*") if p.suffix.lower() in ALLOWED), None)
+
+    @app.patch("/samples/{sample_id}")
+    def update_tags(sample_id: str, update: TagsUpdate):
+        if any(len(t) > 50 for t in update.tags):
+            raise HTTPException(422, "tags must be at most 50 characters")
+        s = index.set_tags(sample_id, update.tags)
+        if s is None:
+            raise HTTPException(404, "sample not found")
+        return asdict(s)
+
+    @app.get("/tags")
+    def list_tags():
+        return [{"tag": t, "count": n} for t, n in index.tag_counts()]
 
     @app.get("/samples/{sample_id}/audio")
     def get_audio(sample_id: str):

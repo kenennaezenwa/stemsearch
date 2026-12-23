@@ -161,3 +161,65 @@ def test_delete_persists_across_restart(tmp_path):
 
 def test_delete_unknown_sample_is_404(client):
     assert client.delete("/samples/nope").status_code == 404
+
+
+
+# --- PATCH /samples/{id} ------------------------------------------------------
+
+def test_patch_replaces_tags_normalised(client):
+    s = upload(client, "drums.wav", drum_loop(120), tags="old")
+    r = client.patch(f"/samples/{s['id']}", json={"tags": [" Beat", "DARK", "beat", "", "dark "]})
+    assert r.status_code == 200
+    assert r.json()["tags"] == ["beat", "dark"]
+    assert client.get(f"/samples/{s['id']}").json()["tags"] == ["beat", "dark"]
+    assert [x["id"] for x in client.get("/samples", params={"tag": "beat"}).json()] == [s["id"]]
+    assert client.get("/samples", params={"tag": "old"}).json() == []
+
+
+def test_patch_with_empty_list_clears_tags(client):
+    s = upload(client, "drums.wav", drum_loop(120), tags="drums")
+    assert client.patch(f"/samples/{s['id']}", json={"tags": []}).json()["tags"] == []
+
+
+def test_patch_persists_across_restart(tmp_path):
+    c = TestClient(create_app(str(tmp_path)))
+    s = upload(c, "drums.wav", drum_loop(120))
+    c.patch(f"/samples/{s['id']}", json={"tags": ["Beat"]})
+    assert TestClient(create_app(str(tmp_path))).get(f"/samples/{s['id']}").json()["tags"] == ["beat"]
+
+
+def test_patch_unknown_sample_is_404(client):
+    assert client.patch("/samples/nope", json={"tags": ["x"]}).status_code == 404
+
+
+@pytest.mark.parametrize("body", [{}, {"tags": "beat"}, {"tags": [1, 2]}, {"tags": ["x" * 51]}, {"tags": ["t"] * 51}])
+def test_patch_rejects_bad_bodies(client, body):
+    s = upload(client, "drums.wav", drum_loop(120), tags="keep")
+    assert client.patch(f"/samples/{s['id']}", json=body).status_code == 422
+    assert client.get(f"/samples/{s['id']}").json()["tags"] == ["keep"]
+
+
+def test_upload_tags_are_deduplicated(client):
+    assert upload(client, "d.wav", drum_loop(120), tags="Loop, loop ,drums,,")["tags"] == ["loop", "drums"]
+
+
+# --- GET /tags ----------------------------------------------------------------
+
+def test_tags_empty_library(client):
+    assert client.get("/tags").json() == []
+
+
+def test_tags_counts_sorted_alphabetically(client):
+    a = upload(client, "a.wav", drum_loop(120), tags="drums,loop")
+    upload(client, "b.wav", drum_loop(126, seed=2), tags="drums")
+    upload(client, "c.wav", pad_chords(0), tags="Pad, beat")
+    assert client.get("/tags").json() == [
+        {"tag": "beat", "count": 1}, {"tag": "drums", "count": 2},
+        {"tag": "loop", "count": 1}, {"tag": "pad", "count": 1},
+    ]
+    client.patch(f"/samples/{a['id']}", json={"tags": ["pad"]})
+    assert client.get("/tags").json() == [
+        {"tag": "beat", "count": 1}, {"tag": "drums", "count": 1}, {"tag": "pad", "count": 2},
+    ]
+    client.delete(f"/samples/{a['id']}")
+    assert {"tag": "pad", "count": 1} in client.get("/tags").json()

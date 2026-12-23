@@ -40,6 +40,8 @@ python scripts/index_folder.py ~/Music/Samples/Drums --tags drums
 | GET | `/samples/{id}` | One sample's details |
 | GET | `/samples/{id}/audio` | Stream the stored audio file (supports seeking) |
 | DELETE | `/samples/{id}` | Remove a sample and its audio file |
+| PATCH | `/samples/{id}` | Replace a sample's tags: `{"tags": ["beat", "dark"]}` |
+| GET | `/tags` | Every tag with its sample count, alphabetical |
 | GET | `/samples/{id}/similar?k=10` | Most similar samples (filters optional) |
 | POST | `/search?k=10` | Upload a clip and find the closest samples |
 
