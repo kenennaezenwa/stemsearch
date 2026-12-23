@@ -126,6 +126,11 @@
   dialog h2 { margin: 0 0 10px; font-size: 16px; overflow-wrap: anywhere; }
   dialog p { margin: 0 0 10px; color: var(--muted); overflow-wrap: anywhere; }
   dialog .buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  dialog input, dialog select { margin-bottom: 10px; }
+  dialog label { display: block; }
+  dialog ul { margin: 0 0 10px; padding: 0; list-style: none; max-height: 40vh; overflow: auto; }
+  dialog li { padding: 6px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+  dialog li .where { font-size: 12px; color: var(--muted); }
   .btn.danger { background: #7f1d1d; border-color: var(--danger); color: white; }
 
   .add-folder { display: flex; gap: 8px; }
@@ -336,6 +341,7 @@ function el(tag, props = {}, ...children) {
 
 function errorMessage(body, fallback) {
   if (body && typeof body.detail === "string") return body.detail;
+  if (body && body.detail && typeof body.detail.message === "string") return body.detail.message;
   if (body && Array.isArray(body.detail)) return body.detail.map((d) => d.msg).join("; ");
   return fallback;
 }
@@ -1105,11 +1111,121 @@ function renderPending() {
   for (const i of items) i.remove.hidden = i.status === "uploading" || state.uploading;
 }
 
+// ---------- duplicate names ----------
+
+const splitName = (filename) => {
+  const dot = filename.lastIndexOf(".");
+  return dot > 0 ? [filename.slice(0, dot), filename.slice(dot)] : [filename, ""];
+};
+
+const checkNames = (names) => api("/uploads/check", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ names }),
+});
+
+// Ask about one file whose name exists already. Resolves to {on_duplicate, replace_id?, name?},
+// "skip" (only offered while going through several files), or null if cancelled.
+// otherNames: names already chosen for other files, which a new name must not repeat.
+async function askDuplicate(dup, { verb, source, skippable = false, otherNames = [] }) {
+  const ext = splitName(dup.filename)[1];
+  for (;;) {
+    const input = el("input", { type: "text", value: dup.suggested_name, maxLength: 150 });
+    const which = el("select", {}, ...dup.existing.map((s) => el("option", { value: s.id, textContent: `${s.filename} · ${whereText(s)}` })));
+    const body = [];
+    if (source) body.push(source);
+    if (dup.existing.length === 1) {
+      const s = dup.existing[0];
+      body.push(`Existing file: ${s.filename} · ${whereText(s)} · ${fmtBpm(s.bpm)} BPM · ${fmtKey(s.key)}`);
+    } else if (dup.existing.length > 1) {
+      body.push(el("label", {}, el("span", { className: "field-label", textContent: "Existing files (choose which one to replace)" }), which));
+    } else {
+      body.push("Another file you are adding has the same name.");
+    }
+    body.push(el("label", {}, el("span", { className: "field-label", textContent: `New name, if you rename it (${ext} is added)` }), input));
+    const actions = [
+      { label: "Rename", onPick: () => (input.value.trim() ? { on_duplicate: "ask", name: input.value.trim() } : (input.focus(), false)) },
+      { label: `${verb} anyway`, value: { on_duplicate: "allow" }, style: "primary" },
+    ];
+    if (dup.existing.length) {
+      actions.unshift({ label: "Replace existing", onPick: () => ({ on_duplicate: "replace", replace_id: which.value }) });
+    }
+    if (skippable) actions.unshift({ label: "Skip", value: "skip" });
+    const choice = await ask({ title: `A file called ${splitName(dup.filename)[0]} already exists. ${verb} anyway?`, body, actions });
+    if (!choice?.name) return choice;
+    // The new name may be taken too: then ask again about that one.
+    const names = [...otherNames, choice.name.toLowerCase().endsWith(ext.toLowerCase()) ? choice.name : choice.name + ext];
+    const again = (await checkNames(names)).find((d) => d.index === names.length - 1);
+    if (!again) return choice;
+    dup = again;
+  }
+}
+
+// List all duplicates once. Resolves to "allow", "skip", "each", or null if cancelled.
+function askManyDuplicates(dups, { verb, describe = () => "", note }) {
+  const list = el("ul", {}, ...dups.map((d) => el("li", {},
+    d.filename,
+    el("div", { className: "where", textContent: [describe(d), d.existing.length
+      ? `exists: ${d.existing.map((s) => `${s.filename}, ${whereText(s)}`).join("; ")}`
+      : "same name as another file you are adding"].filter(Boolean).join(" · ") }))));
+  return ask({
+    title: dups.length === 1 ? "1 file has a name that already exists" : `${dups.length} files have names that already exist`,
+    body: [...(note ? [note] : []), list],
+    actions: [
+      { label: "Choose one by one", value: "each" },
+      { label: "Skip duplicates", value: "skip" },
+      { label: `${verb} all anyway`, value: "allow", style: "primary" },
+    ],
+  });
+}
+
+// Decide about every duplicate in the batch before anything is uploaded.
+// Resolves to a Map of item -> choice, or null to upload nothing.
+async function decideDuplicates(batch) {
+  const names = batch.map((i) => i.file.name);
+  const dups = await checkNames(names);
+  const choices = new Map();
+  if (!dups.length) return choices;
+  let mode = "each";
+  if (batch.length > 1) mode = await askManyDuplicates(dups, { verb: "Upload" });
+  if (!mode) return null;
+  for (const dup of dups) {
+    let choice = mode === "allow" ? { on_duplicate: "allow" } : mode;
+    if (mode === "each") {
+      const otherNames = names.filter((_, i) => i !== dup.index);
+      choice = await askDuplicate(dup, { verb: "Upload", skippable: batch.length > 1, otherNames });
+      if (!choice) return null;
+      if (choice.name) names[dup.index] = choice.name + splitName(dup.filename)[1];
+    }
+    choices.set(batch[dup.index], choice);
+  }
+  return choices;
+}
+
 async function uploadAll() {
+  if (state.uploading) return;
   applyAllTags();
-  const batch = state.pending.filter((i) => i.status === "ready");
+  let batch = state.pending.filter((i) => i.status === "ready");
   if (!batch.length) return;
+  let choices;
   state.uploading = true;
+  renderPending();
+  try {
+    choices = await decideDuplicates(batch);
+  } catch (e) {
+    toast(`Could not check the file names: ${e.message}`);
+  }
+  if (!choices) {
+    state.uploading = false;
+    renderPending();
+    return;
+  }
+  for (const [item, choice] of choices) {
+    if (choice !== "skip") continue;
+    setItemStatus(item, "done", "Skipped");
+    item.body.replaceChildren();
+  }
+  batch = batch.filter((i) => i.status === "ready");
   for (const item of batch) {
     item.body.classList.add("locked");
     item.editor.input.disabled = true;
@@ -1120,6 +1236,8 @@ async function uploadAll() {
   let added = 0;
   for (const item of batch) {
     const tags = item.editor.get();
+    const replacing = choices.get(item)?.replace_id;
+    if (replacing && replacing === state.playingId) stopPlayback(); // Windows cannot replace a file that is open
     const bar = item.progress.firstChild;
     item.progress.hidden = false;
     bar.style.width = "0%";
@@ -1127,7 +1245,7 @@ async function uploadAll() {
     const form = new FormData();
     form.append("file", item.file, item.file.name);
     try {
-      const s = await uploadWithProgress(`/samples?${new URLSearchParams({ tags: tags.join(",") })}`, form, (f) => {
+      const s = await uploadWithProgress(`/samples?${new URLSearchParams({ tags: tags.join(","), ...choices.get(item) })}`, form, (f) => {
         bar.style.width = `${Math.round(f * 100)}%`;
         setItemStatus(item, "uploading", f < 1 ? `Uploading ${Math.round(f * 100)}%` : "Analysing…");
       });

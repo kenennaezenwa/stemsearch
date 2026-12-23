@@ -50,6 +50,14 @@ curl http://localhost:8000/linked-folder/scan-status
 - A rescan only analyses new and changed files (by size and modified time), and drops deleted ones.
 - Linking another folder replaces the current one, after a confirmation. Tags you edited are remembered by file path, so they come back if you link the same folder again.
 
+#### Files with the same name
+
+Duplicate names are allowed in My Uploads, with a heads-up first. If you upload `kick 1.mp3` and `Kick 1.wav` exists (extension and upper/lower case are ignored), you can upload it anyway, replace the existing file, or rename the new one. For several files you get one list, with "Upload all anyway", "Skip duplicates" or "Choose one by one".
+
+Each upload has its own subfolder, so files never overwrite each other. Lists show the subfolder or upload date under each name, so you can tell duplicates apart. Replacing a file keeps its tags unless you enter new ones.
+
+In the API, `POST /samples` answers `409 Conflict` with the existing samples and a `suggested_name`. Send the file again with `on_duplicate=allow`, `on_duplicate=replace` (plus `replace_id` if several have that name) or `name=...`.
+
 To upload a whole folder from the command line: `python scripts/index_folder.py ~/Music/Samples/Drums --tags drums`.
 
 Data from earlier versions is converted on the first start, with a backup in `data/backup-before-two-areas`. If you had several folders, the first one stays linked.
@@ -60,6 +68,7 @@ Data from earlier versions is converted on the first start, with a backup in `da
 | --- | --- | --- |
 | GET | `/health` | Status and number of indexed samples |
 | POST | `/samples?tags=drums,loop` | Copy a sample into My Uploads and analyse it |
+| POST | `/uploads/check` | Which of `{"names": [...]}` exist already in My Uploads |
 | GET | `/samples?area=uploads&bpm_min=120&bpm_max=130&key=A minor&tag=drums` | List samples matching filters (`area`: `uploads` or `linked`) |
 | GET | `/samples/{id}` | One sample's details |
 | GET | `/samples/{id}/audio` | Stream the audio from its original location (supports seeking) |

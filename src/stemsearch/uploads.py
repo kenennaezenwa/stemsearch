@@ -37,6 +37,29 @@ def safe_name(name: str) -> str:
     return stem + ext
 
 
+def name_key(filename: str) -> str:
+    """Names count as the same when they only differ in extension or upper/lower case."""
+    return os.path.splitext(filename)[0].strip().casefold()
+
+
+def suggest_name(filename: str, taken: set[str]) -> str:
+    """A free name without extension: "lagos 1.mp3" gives "lagos 1 (2)"."""
+    stem = re.sub(r" \(\d+\)$", "", os.path.splitext(filename)[0].strip())
+    n = 2
+    while f"{stem} ({n})".casefold() in taken:
+        n += 1
+    return f"{stem} ({n})"
+
+
+def renamed(filename: str, new_name: str | None) -> str:
+    """Give a file a new name but keep its extension."""
+    ext = os.path.splitext(filename)[1]
+    new_name = (new_name or "").strip()
+    if new_name.lower().endswith(ext.lower()):
+        new_name = new_name[: len(new_name) - len(ext)].strip()
+    return safe_name(new_name + ext) if new_name else safe_name(filename)
+
+
 def _patiently(action) -> None:
     """Windows refuses to change a file that is open, for example one that was just playing."""
     for attempt in range(10):
@@ -57,6 +80,14 @@ class Uploads:
     def path(self, s: Sample) -> Path:
         return self.directory / s.id / s.filename
 
+    def duplicates(self, filename: str) -> list[Sample]:
+        """Uploads with the same name, newest first."""
+        key = name_key(filename)
+        return [s for s in reversed(self._index.filter(area="uploads")) if name_key(s.filename) == key]
+
+    def taken_names(self) -> set[str]:
+        return {name_key(s.filename) for s in self._index.filter(area="uploads")}
+
     def add(self, file: Path, filename: str, analysis, tags) -> Sample:
         """Take over an analysed file as a new upload. `file` is moved, not copied."""
         s = Sample(new_id(), safe_name(filename), analysis.duration, analysis.bpm, analysis.key,
@@ -64,6 +95,26 @@ class Uploads:
         self.path(s).parent.mkdir()
         shutil.move(file, self.path(s))
         self._index.put_many([(s, analysis.vector)])
+        return s
+
+    def replace(self, old: Sample, file: Path, filename: str, analysis, tags) -> Sample:
+        """Swap an upload's file for another. It keeps its id, and its tags unless new ones are given."""
+        s = Sample(old.id, safe_name(filename), analysis.duration, analysis.bpm, analysis.key,
+                   normalize_tags(tags) or old.tags, added=now())
+        new, previous = self.path(s), self.path(old)
+        new.parent.mkdir(exist_ok=True)
+        # Set the old file aside first: if it is in use this fails before anything has changed.
+        aside = previous.with_name(f"{new_id()}.replaced")
+        if previous.exists():
+            _patiently(lambda: previous.rename(aside))
+        try:
+            shutil.move(file, new)
+        except OSError:
+            if aside.exists():
+                aside.rename(previous)
+            raise
+        self._index.put_many([(s, analysis.vector)])
+        aside.unlink(missing_ok=True)
         return s
 
     def delete(self, s: Sample) -> None:

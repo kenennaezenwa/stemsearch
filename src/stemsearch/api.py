@@ -19,12 +19,13 @@ from .index import MemoryIndex, Sample
 from .linked import MEDIA_TYPES, AlreadyLinked, FolderError, LinkedFolder, subfolder
 from .migrate import migrate
 from .reveal import reveal
-from .uploads import FileInUse, Uploads
+from .uploads import FileInUse, Uploads, name_key, renamed, safe_name, suggest_name
 
 ALLOWED = set(MEDIA_TYPES)
 STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_MAX_MB = 50.0
 Area = Literal["uploads", "linked"]
+OnDuplicate = Literal["ask", "allow", "replace"]
 
 
 def _max_mb() -> float:
@@ -40,6 +41,10 @@ def _max_mb() -> float:
 
 class TagsUpdate(BaseModel):
     tags: list[str] = Field(max_length=50, description="replaces the sample's tags; lowercased, trimmed, de-duplicated")
+
+
+class FileNames(BaseModel):
+    names: list[str] = Field(max_length=100_000)
 
 
 class LinkFolder(BaseModel):
@@ -109,6 +114,27 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             raise HTTPException(404, "audio file not found; it may have been moved or deleted")
         return s, path
 
+    def _check_duplicate(filename: str, on_duplicate: OnDuplicate, replace_id: str | None) -> Sample | None:
+        """Decide what to do about uploads with the same name. Returns the upload to replace, if any."""
+        existing = uploads.duplicates(filename)
+        if on_duplicate == "replace":
+            if replace_id is None:
+                if len(existing) > 1:
+                    raise HTTPException(400, "several uploads have this name; say which one with replace_id")
+                return existing[0] if existing else None
+            target = index.get(replace_id)
+            if target is None or target.area != "uploads":
+                raise HTTPException(404, "the upload to replace was not found")
+            return target
+        if existing and on_duplicate == "ask":
+            raise HTTPException(409, {
+                "message": f"A file called {Path(filename).stem} already exists in My Uploads.",
+                "filename": filename,
+                "existing": [_public(s) for s in existing],
+                "suggested_name": suggest_name(filename, uploads.taken_names()),
+            })
+        return None
+
     def _hits(results):
         return [{**_public(s), "similarity": round(score, 4)} for s, score in results]
 
@@ -122,10 +148,47 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             "uploads": 0, "linked": 0, **index.area_counts()}, "version": __version__}
 
     @app.post("/samples", status_code=201)
-    def add_sample(file: UploadFile = File(...), tags: str = Query("", description="comma-separated")):
-        """Copy a file into My Uploads."""
+    def add_sample(file: UploadFile = File(...), tags: str = Query("", description="comma-separated"),
+                   on_duplicate: OnDuplicate = Query("ask", description="what to do if the name exists already"),
+                   replace_id: str | None = Query(None, description="which upload to replace"),
+                   name: str | None = Query(None, max_length=200, description="save under this name instead")):
+        """Copy a file into My Uploads.
+
+        If an upload with the same name exists (ignoring extension and upper/lower case), nothing is saved
+        and the answer is 409 with its details. Then send the file again with `on_duplicate=allow` to keep
+        both, `on_duplicate=replace` to replace the existing one, or another `name`.
+        """
+        filename = renamed(file.filename or "", name)
+        target = _check_duplicate(filename, on_duplicate, replace_id)
         tmp, a = _analyse_upload(file)
-        return _public(uploads.add(tmp, file.filename, a, tags.split(",")))
+        try:
+            if target:
+                return _public(uploads.replace(target, tmp, filename, a, tags.split(",")))
+            return _public(uploads.add(tmp, filename, a, tags.split(",")))
+        except FileInUse as exc:
+            raise HTTPException(423, str(exc)) from exc
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    @app.post("/uploads/check")
+    def check_names(body: FileNames):
+        """Which of these file names exist already, in My Uploads or earlier in the same list."""
+        by_key: dict[str, list[Sample]] = {}
+        for s in reversed(index.filter(area="uploads")):
+            by_key.setdefault(name_key(s.filename), []).append(s)
+        names = [safe_name(n) for n in body.names]
+        taken = set(by_key) | {name_key(n) for n in names}
+        seen: set[str] = set()
+        found = []
+        for i, name in enumerate(names):
+            key = name_key(name)
+            if key in by_key or key in seen:
+                suggested = suggest_name(name, taken)
+                taken.add(suggested.casefold())
+                found.append({"index": i, "filename": name, "suggested_name": suggested,
+                              "existing": [_public(s) for s in by_key.get(key, [])]})
+            seen.add(key)
+        return found
 
     @app.get("/samples")
     def list_samples(bpm_min: float | None = None, bpm_max: float | None = None,
