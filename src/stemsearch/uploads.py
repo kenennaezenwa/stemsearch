@@ -88,19 +88,19 @@ class Uploads:
     def taken_names(self) -> set[str]:
         return {name_key(s.filename) for s in self._index.filter(area="uploads")}
 
-    def add(self, file: Path, filename: str, analysis, tags) -> Sample:
+    def add(self, file: Path, filename: str, analysis, tags, save: bool = True, **origin) -> Sample:
         """Take over an analysed file as a new upload. `file` is moved, not copied."""
         s = Sample(new_id(), safe_name(filename), analysis.duration, analysis.bpm, analysis.key,
-                   normalize_tags(tags), added=now())
+                   normalize_tags(tags), added=now(), **origin)
         self.path(s).parent.mkdir()
         shutil.move(file, self.path(s))
-        self._index.put_many([(s, analysis.vector)])
+        self._index.put_many([(s, analysis.vector)], save=save)
         return s
 
-    def replace(self, old: Sample, file: Path, filename: str, analysis, tags) -> Sample:
+    def replace(self, old: Sample, file: Path, filename: str, analysis, tags, **origin) -> Sample:
         """Swap an upload's file for another. It keeps its id, and its tags unless new ones are given."""
         s = Sample(old.id, safe_name(filename), analysis.duration, analysis.bpm, analysis.key,
-                   normalize_tags(tags) or old.tags, added=now())
+                   normalize_tags(tags) or old.tags, added=now(), **origin)
         new, previous = self.path(s), self.path(old)
         new.parent.mkdir(exist_ok=True)
         # Set the old file aside first: if it is in use this fails before anything has changed.

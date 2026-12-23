@@ -143,6 +143,8 @@
   .collections .name { overflow-wrap: anywhere; }
   .area { display: inline-block; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; margin-right: 6px; font-size: 11px; color: var(--accent-hi); }
   .area.linked { color: var(--match); }
+  .use-copy { display: block; margin-top: 2px; }
+  .btn.link.use-copy { color: var(--accent-hi); }
   .check { display: flex; gap: 8px; align-items: center; padding: 5px 0; cursor: pointer; overflow-wrap: anywhere; }
   dialog .check input { margin: 0; }
 
@@ -252,6 +254,12 @@
         <div class="file" id="scan-file"></div>
       </div>
       <details class="scan-errors" id="scan-errors" hidden><summary></summary><ul></ul></details>
+      <div class="scan" id="copy" hidden>
+        <div class="num" id="copy-text" role="status"></div>
+        <div class="progress" id="copy-progress" role="progressbar" aria-label="Copy progress" aria-valuemin="0" aria-valuemax="100"><div id="copy-bar"></div></div>
+        <div class="file" id="copy-file"></div>
+      </div>
+      <details class="scan-errors" id="copy-errors" hidden><summary></summary><ul></ul></details>
     </div>
 
     <div class="card" data-panel="collections" hidden>
@@ -341,6 +349,7 @@ const icon = (paths) => `<svg width="15" height="15" viewBox="0 0 24 24" fill="n
 const ICON_FOLDER = icon('<path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>');
 const ICON_COPY = icon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>');
 const ICON_LIST = icon('<path d="M4 6h11M4 12h11M4 18h6M18 13v8M14 17h8"/>');
+const ICON_IMPORT = icon('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 21h16"/>');
 const ICON_CHECK = icon('<path d="M4 12l6 6L20 6"/>');
 const PAGE_SIZE = 200; // library rows shown at first; a big library would freeze the page otherwise
 
@@ -356,6 +365,7 @@ const state = {
   uploading: false,
   limit: PAGE_SIZE,
   view: "uploads",   // which tab is open
+  copying: false,    // "Copy all" is running
   collections: [],   // from GET /collections, alphabetical
   collection: null,  // id of the collection that is open
   linked: null,      // the linked folder from GET /linked-folder
@@ -611,6 +621,7 @@ function iconButton(html, label, name, onClick) {
 
 function fileButtons(s) {
   return [
+    ...(s.area === "linked" ? [iconButton(ICON_IMPORT, "Copy to My Uploads", s.filename, () => copyToUploads(s))] : []),
     iconButton(ICON_FOLDER, "Show in folder", s.filename, () => revealSample(s)),
     iconButton(ICON_COPY, "Copy path", s.filename, (b) => copyPath(s, b)),
     iconButton(ICON_LIST, "Add to collection", s.filename, () => chooseCollections(s)),
@@ -642,7 +653,8 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", tim
 // Where a sample lives: its subfolder, or when it was uploaded. Tells files with the same name apart.
 function whereText(s) {
   if (s.subfolder) return s.subfolder.split("/").join(" / ");
-  return s.added ? `Uploaded ${dateFormat.format(new Date(s.added))}` : "Uploaded";
+  const date = s.added ? ` ${dateFormat.format(new Date(s.added))}` : "";
+  return s.source ? `Copied from ${s.source.split("/").join(" / ")} ·${date}` : `Uploaded${date}`;
 }
 
 const AREA_NAMES = { uploads: "My Uploads", linked: "Linked Folder" };
@@ -722,7 +734,8 @@ function libraryRow(s) {
 
   const tr = el("tr", {},
     el("td", {}, playButton(s)),
-    el("td", { className: "file" }, el("div", { textContent: s.filename, title: s.filename }), whereLine(s, state.view === "collections")),
+    el("td", { className: "file" }, el("div", { textContent: s.filename, title: s.filename }), whereLine(s, state.view === "collections"),
+      ...(inCollection && s.copy_id ? [useCopyButton(s)] : [])),
     el("td", { className: "bpm num", textContent: fmtBpm(s.bpm) }),
     el("td", { className: "key", textContent: fmtKey(s.key) }),
     tagsCell(s),
@@ -1009,6 +1022,21 @@ async function removeFromCollection(s) {
   await refresh();
 }
 
+function useCopyButton(s) {
+  const b = el("button", { className: "btn link use-copy", type: "button", textContent: "Use my copy", title: "Replace this entry with your copy in My Uploads" });
+  b.setAttribute("aria-label", `Use my copy of ${s.filename} in this collection`);
+  b.addEventListener("click", async () => {
+    try {
+      await sendJson(`/collections/${encodeURIComponent(state.collection)}/swap`, "POST", { sample_id: s.id, with_id: s.copy_id });
+      toast("The collection now uses your copy in My Uploads.", true);
+    } catch (e) {
+      toast(`Could not swap it: ${e.message}`);
+    }
+    await refresh();
+  });
+  return b;
+}
+
 // Tick the collections a song belongs to, or put it in a new one.
 async function chooseCollections(s) {
   const current = new Set(s.collections.map((c) => c.id));
@@ -1058,6 +1086,9 @@ function linkedInfo(f) {
     el("div", { className: "path", textContent: f.path }));
   if (!f.available) box.append(el("div", { className: "missing", textContent: "Folder not found. Is the drive connected?" }));
   box.append(el("div", { className: "buttons" }, rescan, unlink));
+  const copyAll = el("button", { className: "btn", type: "button", textContent: "Copy all to My Uploads", disabled: !f.samples || state.copying });
+  copyAll.addEventListener("click", copyAllToUploads);
+  box.append(el("div", { className: "buttons", style: "margin-top: 8px" }, copyAll));
   return box;
 }
 
@@ -1065,7 +1096,7 @@ async function loadLinked() {
   try {
     const f = await api("/linked-folder");
     // Rebuilding the panel would drop keyboard focus, so only do it when something changed.
-    const key = JSON.stringify(f);
+    const key = JSON.stringify([f, state.copying]);
     if (key === loadLinked.shown) return;
     loadLinked.shown = key;
     state.linked = f;
@@ -1217,6 +1248,120 @@ async function watchScan() {
   await refresh();
   if (status.found || !status.errors.length) toast(scanSummary(status), true);
   else toast(`Scan failed: ${status.errors[0].path}: ${status.errors[0].error}`);
+}
+
+// ---------- copy from the linked folder to My Uploads ----------
+
+const copyOne = (id, choice) => api(`/samples/${encodeURIComponent(id)}/copy?${new URLSearchParams(choice)}`, { method: "POST" });
+
+function fmtBytes(n) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
+  return `${n.toLocaleString(undefined, { maximumFractionDigits: n < 10 && i ? 1 : 0 })} ${units[i]}`;
+}
+
+async function copyToUploads(s) {
+  try {
+    const [dup] = await checkNames([s.filename]);
+    let choice = {};
+    if (dup) {
+      choice = await askDuplicate(dup, { verb: "Copy" });
+      if (!choice) return;
+      if (choice.replace_id && choice.replace_id === state.playingId) stopPlayback();
+    }
+    const copy = await copyOne(s.id, choice);
+    toast(`Copied to My Uploads as "${copy.filename}".`, true);
+  } catch (e) {
+    toast(`Could not copy: ${e.message}`);
+  }
+  await refresh();
+}
+
+async function copyAllToUploads() {
+  await loadLinked();
+  const f = state.linked;
+  if (!f) return;
+  const ok = await ask({
+    title: `Copy ${plural(f.samples, "song")} to My Uploads?`,
+    body: [`This uses ${fmtBytes(f.bytes)} of disk space. The originals stay where they are. If some names already exist, you decide about those afterwards.`],
+    actions: [{ label: "Copy all", value: true, style: "primary" }],
+  });
+  if (ok) await runCopy({});
+}
+
+async function runCopy(body) {
+  try {
+    await sendJson("/linked-folder/copy-all", "POST", body);
+  } catch (e) {
+    toast(`Could not copy: ${e.message}`);
+    return;
+  }
+  await watchCopy();
+}
+
+function renderErrors(id, errors, summary) {
+  const box = $(id);
+  box.hidden = errors.length === 0;
+  box.querySelector("summary").textContent = summary;
+  box.querySelector("ul").replaceChildren(...errors.map((e) => el("li", { textContent: `${e.path}: ${e.error}` })));
+}
+
+async function watchCopy() {
+  if (state.copying) return;
+  state.copying = true;
+  let s;
+  try {
+    await loadLinked();
+    for (;;) {
+      s = await api("/linked-folder/copy-status");
+      const finished = s.done + s.failed + s.set_aside;
+      const pct = s.total ? Math.round((finished / s.total) * 100) : 0;
+      $("copy").hidden = !s.copying;
+      $("copy-text").textContent = `Copying: ${finished.toLocaleString()} of ${plural(s.total, "song")}`;
+      $("copy-bar").style.width = `${pct}%`;
+      $("copy-progress").setAttribute("aria-valuenow", pct);
+      $("copy-file").textContent = s.current_file ? baseName(s.current_file) : "";
+      if (!s.copying) break;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+  } catch (e) {
+    toast(`Could not follow the copy: ${e.message}`);
+    $("copy").hidden = true;
+    return;
+  } finally {
+    state.copying = false;
+  }
+  renderErrors("copy-errors", s.errors, `${plural(s.failed, "song")} could not be copied`);
+  await refresh();
+  const copied = `${plural(s.done, "song")} copied to My Uploads${s.failed ? `, ${s.failed.toLocaleString()} failed` : ""}.`;
+  if (!s.duplicates.length) { toast(copied, true); return; }
+  await decideCopyDuplicates(s.duplicates, copied);
+}
+
+async function decideCopyDuplicates(dups, copied) {
+  const mode = await askManyDuplicates(dups, { verb: "Copy", note: copied, describe: (d) => whereText(d.sample) });
+  if (mode === "allow") { await runCopy({ ids: dups.map((d) => d.sample.id), on_duplicate: "allow" }); return; }
+  if (mode !== "each") { toast(`${copied} ${plural(dups.length, "duplicate")} skipped.`, true); return; }
+  let done = 0;
+  const failed = [];
+  for (const { sample } of dups) {
+    try {
+      // Check again: an earlier choice may have freed or taken this name.
+      const [dup] = await checkNames([sample.filename]);
+      const choice = dup ? await askDuplicate(dup, { verb: "Copy", skippable: true, source: `Song to copy: ${sample.filename} · ${whereText(sample)}` }) : {};
+      if (!choice) break;
+      if (choice === "skip") continue;
+      if (choice.replace_id && choice.replace_id === state.playingId) stopPlayback();
+      await copyOne(sample.id, choice);
+      done++;
+    } catch (e) {
+      failed.push({ path: sample.path, error: e.message });
+    }
+  }
+  if (failed.length) renderErrors("copy-errors", failed, `${plural(failed.length, "song")} could not be copied`);
+  await refresh();
+  toast(`${plural(done, "duplicate")} copied, ${(dups.length - done - failed.length).toLocaleString()} skipped${failed.length ? `, ${failed.length} failed` : ""}.`, true);
 }
 
 // ---------- upload: stage files, tag them, then upload ----------
@@ -1511,6 +1656,7 @@ async function start() {
   // Pick up a scan that was already running when the page was opened.
   const status = await api("/linked-folder/scan-status");
   if (status.scanning) watchScan(); else renderScan(status);
+  if ((await api("/linked-folder/copy-status")).copying) watchCopy();
 }
 start().catch((e) => toast(`Could not reach StemSearch: ${e.message}`));
 </script>

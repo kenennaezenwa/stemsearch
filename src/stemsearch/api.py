@@ -16,8 +16,9 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .analysis import EMBEDDING_DIM, analyse, load
 from .collections import Collection, Collections, NameTaken
+from .copier import Copier, CopyError
 from .index import MemoryIndex, Sample
-from .linked import MEDIA_TYPES, AlreadyLinked, FolderError, LinkedFolder, subfolder
+from .linked import MEDIA_TYPES, AlreadyLinked, FolderError, LinkedFolder, path_key, subfolder
 from .migrate import migrate
 from .reveal import reveal
 from .uploads import FileInUse, Uploads, name_key, renamed, safe_name, suggest_name
@@ -56,6 +57,17 @@ class SampleIds(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=100_000)
 
 
+class CopyAll(BaseModel):
+    ids: list[str] | None = Field(None, max_length=100_000, description="only these linked songs; default all")
+    on_duplicate: Literal["ask", "allow"] = Field(
+        "ask", description='"ask" sets songs whose name exists already aside; "allow" copies them too')
+
+
+class Swap(BaseModel):
+    sample_id: str = Field(description="the linked song in the collection")
+    with_id: str = Field(description="the sample to use instead")
+
+
 class LinkFolder(BaseModel):
     path: str = Field(min_length=1, description="full path of a folder on this computer")
     replace: bool = Field(False, description="confirm replacing the folder that is linked now")
@@ -72,12 +84,14 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     linked = LinkedFolder(data, index, uploads.directory)
     tmp_dir = data / "tmp"  # on the same drive as the uploads, so finished files can simply be moved
     tmp_dir.mkdir(exist_ok=True)
+    copier = Copier(index, uploads, linked, tmp_dir)
     max_mb = _max_mb()
     max_bytes = int(max_mb * 1024 * 1024)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         yield
+        copier.close()
         linked.close()
 
     app = FastAPI(title="StemSearch", version=__version__, lifespan=lifespan)
@@ -108,14 +122,20 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     def _audio_path(s: Sample) -> Path:
         return Path(s.path) if s.area == "linked" else uploads.path(s)
 
-    def _public(s: Sample) -> dict:
-        folder = linked.folder if s.area == "linked" else None
-        return {
+    def _public_all(samples: list[Sample]) -> list[dict]:
+        folder = linked.folder
+        # The newest copy in My Uploads of each linked file, by the path it was copied from
+        copies = {path_key(s.source_path): s.id for s in index.filter(area="uploads") if s.source_path}
+        return [{
             "id": s.id, "filename": s.filename, "duration": s.duration, "bpm": s.bpm, "key": s.key,
-            "tags": s.tags, "area": s.area, "path": str(_audio_path(s)), "added": s.added,
-            "subfolder": subfolder(folder.path, s.path) if folder else None,
+            "tags": s.tags, "area": s.area, "path": str(_audio_path(s)), "added": s.added, "source": s.source,
+            "subfolder": subfolder(folder.path, s.path) if folder and s.path else None,
+            "copy_id": copies.get(path_key(s.path)) if s.path else None,
             "collections": [{"id": c.id, "name": c.name} for c in collections.of(s.id)],
-        }
+        } for s in samples]
+
+    def _public(s: Sample) -> dict:
+        return _public_all([s])[0]
 
     def _existing_audio(sample_id: str) -> tuple[Sample, Path]:
         s = index.get(sample_id)
@@ -142,13 +162,14 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             raise HTTPException(409, {
                 "message": f"A file called {Path(filename).stem} already exists in My Uploads.",
                 "filename": filename,
-                "existing": [_public(s) for s in existing],
+                "existing": _public_all(existing),
                 "suggested_name": suggest_name(filename, uploads.taken_names()),
             })
         return None
 
     def _hits(results):
-        return [{**_public(s), "similarity": round(score, 4)} for s, score in results]
+        return [{**p, "similarity": round(score, 4)}
+                for p, (_, score) in zip(_public_all([s for s, _ in results]), results)]
 
     @app.get("/", include_in_schema=False)
     def web_page():
@@ -185,10 +206,13 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     @app.post("/uploads/check")
     def check_names(body: FileNames):
         """Which of these file names exist already, in My Uploads or earlier in the same list."""
+        return _find_duplicates(body.names)
+
+    def _find_duplicates(filenames: list[str]) -> list[dict]:
         by_key: dict[str, list[Sample]] = {}
         for s in reversed(index.filter(area="uploads")):
             by_key.setdefault(name_key(s.filename), []).append(s)
-        names = [safe_name(n) for n in body.names]
+        names = [safe_name(n) for n in filenames]
         taken = set(by_key) | {name_key(n) for n in names}
         seen: set[str] = set()
         found = []
@@ -198,7 +222,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
                 suggested = suggest_name(name, taken)
                 taken.add(suggested.casefold())
                 found.append({"index": i, "filename": name, "suggested_name": suggested,
-                              "existing": [_public(s) for s in by_key.get(key, [])]})
+                              "existing": _public_all(by_key.get(key, []))})
             seen.add(key)
         return found
 
@@ -211,7 +235,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         if c:
             order = {id_: i for i, id_ in enumerate(c.sample_ids)}
             found.sort(key=lambda s: order.get(s.id, len(order)))
-        return [_public(s) for s in found]
+        return _public_all(found)
 
     @app.get("/samples/{sample_id}")
     def get_sample(sample_id: str):
@@ -342,6 +366,65 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         if not collections.remove(_collection(collection_id), sample_id):
             raise HTTPException(404, "this sample is not in the collection")
         return Response(status_code=204)
+
+    @app.post("/collections/{collection_id}/swap")
+    def swap_in_collection(collection_id: str, body: Swap):
+        """Use another sample in place of one, such as your own copy of a linked song."""
+        c = _collection(collection_id)
+        if index.get(body.with_id) is None:
+            raise HTTPException(404, "sample not found")
+        if not collections.swap(c, body.sample_id, body.with_id):
+            raise HTTPException(404, "this sample is not in the collection")
+        return _summary(c)
+
+    # ---------- copying from the linked folder ----------
+
+    def _require_linked() -> None:
+        if linked.folder is None:
+            raise HTTPException(400, "no folder is linked, so there is nothing to copy from")
+
+    @app.post("/samples/{sample_id}/copy", status_code=201)
+    def copy_sample(sample_id: str, on_duplicate: OnDuplicate = "ask", replace_id: str | None = None,
+                    name: str | None = Query(None, max_length=200)):
+        """Copy a linked song into My Uploads. Duplicate names work the same as for POST /samples."""
+        _require_linked()
+        s, _ = _existing_audio(sample_id)
+        if s.area != "linked":
+            raise HTTPException(400, "this song is in My Uploads already; only linked songs can be copied")
+        filename = renamed(s.filename, name)
+        target = _check_duplicate(filename, on_duplicate, replace_id)
+        try:
+            return _public(copier.copy(s, filename, replace=target))
+        except FileInUse as exc:
+            raise HTTPException(423, str(exc)) from exc
+        except CopyError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(500, f"could not copy the file: {exc}") from exc
+
+    @app.post("/linked-folder/copy-all", status_code=202)
+    def copy_all(body: CopyAll | None = None):
+        """Copy all linked songs into My Uploads, in the background."""
+        _require_linked()
+        body = body or CopyAll()
+        try:
+            copier.start(body.ids, allow_duplicates=body.on_duplicate == "allow")
+        except CopyError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return copy_status()
+
+    @app.get("/linked-folder/copy-status")
+    def copy_status():
+        """Progress of copying. When it is done, `duplicates` lists the songs that were set aside."""
+        status = copier.status()
+        ids = status.pop("duplicate_ids")
+        status["set_aside"] = len(ids)
+        status["duplicates"] = []
+        if ids and not status["copying"]:
+            songs = _public_all(index.filter(ids=set(ids)))
+            for d in _find_duplicates([s["filename"] for s in songs]):
+                status["duplicates"].append({**d, "sample": songs[d["index"]]})
+        return status
 
     # ---------- linked folder ----------
 

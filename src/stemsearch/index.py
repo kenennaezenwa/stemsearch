@@ -45,6 +45,9 @@ class Sample:
     mtime_ns: int | None = None
     # Set only for uploads: when the file was added (ISO 8601, UTC).
     added: str | None = None
+    # Set only for uploads copied from the linked folder: the subfolder and file they came from.
+    source: str | None = None
+    source_path: str | None = None
 
     @property
     def area(self) -> str:

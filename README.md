@@ -62,12 +62,17 @@ To upload a whole folder from the command line: `python scripts/index_folder.py 
 
 Data from earlier versions is converted on the first start, with a backup in `data/backup-before-two-areas`. If you had several folders, the first one stays linked.
 
+### Copy from the Linked Folder to My Uploads
+
+Each linked song has a **Copy to My Uploads** button, and the Linked Folder tab has **Copy all to My Uploads**. Copies keep their tags and analysis, and stay in My Uploads whatever happens to the linked folder later. "Copy all" shows its progress, sets songs whose name exists already aside, and then asks about them once: copy all anyway, skip duplicates, or choose one by one. These options only appear while a folder is linked.
+
 ### Collections
 
 A collection is a named list of songs, for example "Afrobeats ideas". It can mix songs from both areas, and a song can be in several collections. Each entry shows which area it comes from.
 
 - Collections only exist in StemSearch. Creating, renaming or deleting one changes nothing on disk and never deletes a song.
 - If you replace or unlink the linked folder, or a linked file is gone at the next rescan, those songs are removed from your collections. The confirmation tells you how many collections are affected.
+- If you copy a linked song to My Uploads, collections keep the linked version. Click **Use my copy** next to a song in a collection to switch it.
 - If the linked folder can't be found at all, for example because a drive is not plugged in, everything is kept.
 
 ## API
@@ -92,6 +97,10 @@ A collection is a named list of songs, for example "Afrobeats ideas". It can mix
 | DELETE | `/collections/{id}` | Delete it (its samples stay) |
 | POST | `/collections/{id}/samples` | Add samples: `{"ids": ["..."]}` |
 | DELETE | `/collections/{id}/samples/{sample_id}` | Take a sample out |
+| POST | `/collections/{id}/swap` | Use another sample in place of one: `{"sample_id": "...", "with_id": "..."}` |
+| POST | `/samples/{id}/copy` | Copy a linked song to My Uploads (same duplicate options as `POST /samples`) |
+| POST | `/linked-folder/copy-all` | Copy all linked songs in the background. Optional: `{"ids": [...], "on_duplicate": "allow"}` |
+| GET | `/linked-folder/copy-status` | Copy progress, then the songs set aside because their name exists |
 | GET | `/linked-folder` | The linked folder with its sample count, or `null` |
 | PUT | `/linked-folder` | Link a folder and scan it: `{"path": "/full/path"}`. 409 if one is linked already, unless `"replace": true` |
 | DELETE | `/linked-folder` | Unlink it (files stay on disk) |

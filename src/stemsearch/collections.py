@@ -79,6 +79,15 @@ class Collections:
             self._save()
         return True
 
+    def swap(self, c: Collection, old_id: str, new_id_: str) -> bool:
+        """Put another sample in the place of one, for example an upload for its linked original."""
+        with self._lock:
+            if old_id not in c.sample_ids:
+                return False
+            c.sample_ids = list(dict.fromkeys(new_id_ if i == old_id else i for i in c.sample_ids))
+            self._save()
+        return True
+
     def discard(self, sample_ids) -> None:
         """Drop samples that left the library from every collection."""
         gone = set(sample_ids)
