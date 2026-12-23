@@ -63,6 +63,10 @@ To upload a whole folder from the command line: `python scripts/index_folder.py 
 
 Data from earlier versions is converted on the first start, with a backup in `data/backup-before-two-areas`. If you had several folders, the first one stays linked.
 
+### Tags
+
+Edit tags wherever you see a song: while preparing an upload, in My Uploads, in the Linked Folder, in a collection, or in the similar results. Click the tags to open the picker, then type or click any tag you already use (sorted alphabetically). Linked songs start with tags from their folder names.
+
 ### Copy from the Linked Folder to My Uploads
 
 Each linked song has a **Copy to My Uploads** button, and the Linked Folder tab has **Copy all to My Uploads**. Copies keep their tags and analysis, and stay in My Uploads whatever happens to the linked folder later. "Copy all" shows its progress, sets songs whose name exists already aside, and then asks about them once: copy all anyway, skip duplicates, or choose one by one. These options only appear while a folder is linked.

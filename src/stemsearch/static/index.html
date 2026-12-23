@@ -178,7 +178,8 @@
   td.file .where, .hit .where { font-size: 12px; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
   td.actions { text-align: right; white-space: nowrap; }
   /* less room next to the similar panel: put the icon buttons under "Find similar" */
-  .with-similar td.actions { white-space: normal; width: 186px; min-width: 186px; }
+  .with-similar td.actions { white-space: normal; width: 206px; min-width: 206px; }
+  .with-similar td.actions .btn.ghost { padding: 6px 8px; }
   .with-similar td.actions .btn:first-child { display: block; margin: 0 0 6px auto; }
   .with-similar td.tags { min-width: 110px; }
   .with-similar td.tags.editing { min-width: 200px; }
@@ -192,9 +193,13 @@
   .hit .icon { width: 26px; height: 26px; margin: 0 4px 0 0; }
   .more { display: block; margin: 14px auto 0; }
   td.key, td.bpm { white-space: nowrap; }
-  td.tags { min-width: 160px; cursor: pointer; border-radius: 6px; }
-  td.tags:hover:not(.editing), td.tags:focus-visible { outline: 1px dashed var(--accent); outline-offset: -4px; }
-  td.tags.editing { cursor: default; min-width: 260px; }
+  .tags { cursor: pointer; border-radius: 6px; }
+  td.tags { min-width: 160px; }
+  .tags:hover:not(.editing), .tags:focus-visible { outline: 1px dashed var(--accent); }
+  td.tags:hover:not(.editing), td.tags:focus-visible { outline-offset: -4px; }
+  .tags.editing { cursor: default; }
+  td.tags.editing { min-width: 260px; }
+  .hit .tags { margin-top: 3px; }
   .add-tags { font-size: 12px; color: var(--muted); }
   .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
   .tag { display: inline-block; background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; margin: 1px 2px 1px 0; font-size: 12px; color: var(--muted); }
@@ -686,8 +691,10 @@ function whereLine(s, showArea = false) {
 
 // ---------- library ----------
 
-function tagsCell(s) {
-  const td = el("td", { className: "tags", tabIndex: 0, title: "Click to edit tags" });
+// The tags of a sample, which open the tag picker when clicked.
+// place says where it is shown: "library" (a table cell) or "hits" (the similar panel).
+function tagsBox(s, place) {
+  const td = el(place === "library" ? "td" : "div", { className: "tags", tabIndex: 0, title: "Click to edit tags" });
   td.setAttribute("role", "button");
   td.setAttribute("aria-label", `Edit tags for ${s.filename}`);
   if (s.tags.length) {
@@ -695,7 +702,7 @@ function tagsCell(s) {
   } else {
     td.append(el("span", { className: "add-tags", textContent: "+ add tags" }));
   }
-  const open = () => { if (!td.classList.contains("editing")) openTagEdit(td, s); };
+  const open = () => { if (!td.classList.contains("editing")) openTagEdit(td, s, place); };
   td.addEventListener("click", open);
   td.addEventListener("keydown", (e) => {
     if (e.target === td && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(); }
@@ -703,7 +710,7 @@ function tagsCell(s) {
   return td;
 }
 
-function openTagEdit(td, s) {
+function openTagEdit(td, s, place) {
   state.editing?.cancel();
   const editor = tagEditor({ value: s.tags, label: `Tags for ${s.filename}`, onEnter: save, onEscape: cancel });
   td.classList.add("editing");
@@ -711,7 +718,7 @@ function openTagEdit(td, s) {
   td.removeAttribute("title");
   td.replaceChildren(editor.root, el("div", { className: "hint", textContent: "Enter to save · Esc to cancel" }));
   editor.input.focus();
-  state.editing = { id: s.id, cancel };
+  state.editing = { id: s.id, place, cancel };
 
   let saving = false;
   async function save() {
@@ -737,7 +744,7 @@ function openTagEdit(td, s) {
 
   function cancel() {
     state.editing = null;
-    td.closest("tr")?.replaceWith(libraryRow(s));
+    td.replaceWith(tagsBox(s, place));
   }
 }
 
@@ -756,7 +763,7 @@ function libraryRow(s) {
       ...(inCollection && s.copy_id ? [useCopyButton(s)] : [])),
     el("td", { className: "bpm num", textContent: fmtBpm(s.bpm) }),
     el("td", { className: "key", textContent: fmtKey(s.key) }),
-    tagsCell(s),
+    tagsBox(s, "library"),
     el("td", { className: "actions" }, similar, ...fileButtons(s), del),
   );
   tr.dataset.id = s.id;
@@ -792,9 +799,9 @@ async function loadLibrary() {
   for (const s of rows) state.samples.set(s.id, s);
 
   // Keep a row whose tags are being edited, so a refresh doesn't throw away the edit.
-  const editingRow = state.editing && [...$("library").rows].find((tr) => tr.dataset.id === state.editing.id);
-  if (state.editing && !rows.some((s) => s.id === state.editing.id)) state.editing = null;
-  const visible = rows.filter((s, i) => i < state.limit || s.id === state.editing?.id);
+  const editingRow = state.editing?.place === "library" && [...$("library").rows].find((tr) => tr.dataset.id === state.editing.id);
+  if (state.editing?.place === "library" && !rows.some((s) => s.id === state.editing.id)) state.editing = null;
+  const visible = rows.filter((s, i) => i < state.limit || (editingRow && s.id === state.editing?.id));
   $("library").replaceChildren(...visible.map((s) => (editingRow && s.id === state.editing?.id ? editingRow : libraryRow(s))));
 
   const empty = $("empty");
@@ -893,18 +900,21 @@ function hitItem(h) {
   const pct = Math.max(0, Math.min(1, h.similarity));
   const bar = el("div", { className: "bar" }, el("div"));
   bar.firstChild.style.width = `${(pct * 100).toFixed(1)}%`;
-  const meta = [fmtBpm(h.bpm) + " BPM", fmtKey(h.key), ...h.tags].join(" · ");
-  return el("li", { className: "hit" },
+  const meta = [fmtBpm(h.bpm) + " BPM", fmtKey(h.key)].join(" · ");
+  const li = el("li", { className: "hit" },
     playButton(h),
     el("div", { className: "info" },
       el("div", { className: "name", textContent: h.filename, title: h.filename }),
       whereLine(h, true),
       el("div", { className: "meta num", textContent: meta }),
+      tagsBox(h, "hits"),
       bar,
       el("div", { className: "file-actions" }, ...fileButtons(h)),
     ),
     el("span", { className: "pct num", textContent: `${Math.round(pct * 100)}%` }),
   );
+  li.dataset.id = h.id;
+  return li;
 }
 
 async function showSimilar(id) {
@@ -922,22 +932,28 @@ async function showSimilar(id) {
     return;
   }
   for (const h of hits) state.samples.set(h.id, h);
+  const opening = state.similarFor !== id;
   state.similarFor = id;
   $("similar-src").textContent = source ? source.filename : id;
   $("similar-src").title = source ? source.filename : id;
   $("similar-note").hidden = !filtered;
   showScope();
-  $("hits").replaceChildren(...hits.map(hitItem));
+  // Keep a result whose tags are being edited, like the library does.
+  const editing = state.editing?.place === "hits" ? state.editing.id : null;
+  const editingHit = editing && [...$("hits").children].find((li) => li.dataset.id === editing);
+  if (editing && !hits.some((h) => h.id === editing)) state.editing = null;
+  $("hits").replaceChildren(...hits.map((h) => (editingHit && h.id === editing ? editingHit : hitItem(h))));
   $("hits-empty").hidden = hits.length > 0;
   $("similar").hidden = false;
   $("layout").classList.add("with-similar");
   for (const tr of $("library").rows) tr.classList.toggle("source", tr.dataset.id === id);
-  if (window.matchMedia("(max-width: 1150px)").matches) {
+  if (opening && window.matchMedia("(max-width: 1150px)").matches) {
     $("similar").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
 
 function closeSimilar() {
+  if (state.editing?.place === "hits") state.editing = null;
   state.similarFor = null;
   $("similar").hidden = true;
   $("layout").classList.remove("with-similar");

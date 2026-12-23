@@ -61,6 +61,18 @@ def test_filters_apply_inside_a_collection(setup):
     assert set(by_name(client, collection=c, area="uploads")) == {"up.wav"}
 
 
+def test_tags_are_shared_by_every_view(setup):
+    """Lists, collections, similar results and the tag picker all show a song's current tags."""
+    client, ids = setup
+    c = create(client, "Ideas", *ids.values())
+    client.patch(f"/samples/{ids['a.wav']}", json={"tags": ["zebra", "Afro"]})
+    client.patch(f"/samples/{ids['up.wav']}", json={"tags": ["mid"]})
+    hits = {h["filename"]: h["tags"] for h in client.get(f"/samples/{ids['b.wav']}/similar").json()}
+    assert hits == {"a.wav": ["zebra", "afro"], "up.wav": ["mid"]}
+    assert by_name(client, collection=c)["a.wav"]["tags"] == by_name(client, area="linked")["a.wav"]["tags"] == ["zebra", "afro"]
+    assert [t["tag"] for t in client.get("/tags").json()] == ["afro", "mid", "zebra"]
+
+
 def test_rename_and_name_rules(setup):
     client, _ = setup
     a, _ = create(client, "  My   ideas "), create(client, "Other")
