@@ -2,7 +2,7 @@
 
 ![tests](https://github.com/kenennaezenwa/stemsearch/actions/workflows/ci.yml/badge.svg)
 
-**A search engine for music samples and loops.** Upload your sample packs once. Then find sounds that are *similar* to one you like, or filter by tempo and key, instead of scrolling through folders.
+**A search engine for music samples and loops.** Point it at your sample folders once. Then find sounds that are *similar* to one you like, or filter by tempo and key, instead of scrolling through folders.
 
 ![StemSearch web page: a sample library with BPM, key and tags, and a "Similar to" panel ranking the closest matches](docs/screenshot.png)
 *Find similar: pick a loop and get the closest matches from your library, ranked by sound, with BPM, key and tags.*
@@ -11,7 +11,8 @@ I make music in FL Studio, and I built this because digging through thousands of
 
 ## What it does
 
-- **Analyses every upload:** estimates BPM, musical key and a 64-number "sound fingerprint" (timbre, harmony, brightness, rhythm).
+- **Indexes the folders you already have:** scans them with all their subfolders, without copying or moving anything, and tags samples from folder names.
+- **Analyses every sample:** estimates BPM, musical key and a 64-number "sound fingerprint" (timbre, harmony, brightness, rhythm).
 - **Find similar:** the samples whose fingerprints are closest (cosine similarity) to a sample you pick, or to a clip you upload.
 - **Filter:** by BPM range, key and your own tags, on their own or combined with similarity.
 - **REST API** with interactive docs at `/docs`.
@@ -27,11 +28,11 @@ python -m stemsearch
 
 The server only listens on `127.0.0.1`, so nothing else on your network can reach it. (For development, `python -m stemsearch --reload` restarts on code changes.)
 
-Open http://localhost:8000 for the web page: drag in samples, filter by BPM, key and tag, play them, and click **Find similar** on any sample. The interactive API docs are at http://localhost:8000/docs.
+Open http://localhost:8000 for the web page: paste a folder path and click **Add folder**. Then filter by BPM, key and tag, play samples, click **Find similar** on any of them, and use **Show in folder** or **Copy path** to get the file into your DAW. You can also upload files instead. The interactive API docs are at http://localhost:8000/docs.
 
 ### Index your sample folders
 
-Point StemSearch at the folders you already have. Files are indexed in place: nothing is copied, moved or changed.
+Add folders on the web page or through the API. Files are indexed in place: nothing is copied, moved or changed.
 
 ```bash
 curl -X POST http://localhost:8000/folders -H "Content-Type: application/json" -d '{"path": "/Users/me/Music/Packs"}'

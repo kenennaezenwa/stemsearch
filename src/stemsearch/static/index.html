@@ -108,6 +108,26 @@
   .progress { height: 3px; background: var(--panel-2); border-radius: 2px; overflow: hidden; margin-top: 6px; }
   .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
 
+  .add-folder { display: flex; gap: 8px; }
+  .add-folder input { flex: 1; min-width: 0; }
+  .folders { list-style: none; margin: 12px 0 0; padding: 0; max-height: 360px; overflow: auto; }
+  .folders li { padding: 10px 0; border-top: 1px solid var(--border); }
+  .folders .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .folders .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folders .count { font-size: 12px; color: var(--muted); flex-shrink: 0; }
+  .folders .path { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; margin: 2px 0 6px; }
+  .folders .buttons { display: flex; gap: 8px; align-items: center; }
+  .folders .btn { padding: 3px 10px; font-size: 12px; }
+  .folders .missing { font-size: 12px; color: var(--danger); margin-bottom: 6px; }
+  .scan { margin-top: 12px; font-size: 12px; }
+  .scan .progress { height: 6px; border-radius: 3px; margin: 6px 0; }
+  .scan .file { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scan-errors { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .scan-errors summary { cursor: pointer; color: var(--danger); }
+  .scan-errors ul { margin: 6px 0 0; padding-left: 16px; max-height: 140px; overflow: auto; overflow-wrap: anywhere; }
+  #upload-toggle { margin-top: 14px; }
+  #upload-panel { margin-top: 12px; }
+
   .lib-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
   .lib-head h1 { margin: 0; font-size: 20px; }
   table { width: 100%; border-collapse: collapse; }
@@ -117,7 +137,17 @@
   tbody tr.source { background: rgba(139, 92, 246, 0.12); }
   td.file { max-width: 0; width: 34%; }
   td.file div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td.file .where, .hit .where { font-size: 12px; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
   td.actions { text-align: right; white-space: nowrap; }
+  .icon {
+    width: 30px; height: 30px; padding: 0; margin-left: 4px; border-radius: 8px; cursor: pointer; vertical-align: middle;
+    background: transparent; border: 1px solid var(--border); color: var(--muted); display: inline-grid; place-items: center;
+  }
+  .icon:hover, .icon:focus-visible { border-color: var(--accent); color: var(--text); }
+  .icon.ok { border-color: var(--match); color: var(--match); }
+  .hit .file-actions { margin-top: 6px; }
+  .hit .icon { width: 26px; height: 26px; margin: 0 4px 0 0; }
+  .more { display: block; margin: 14px auto 0; }
   td.key, td.bpm { white-space: nowrap; }
   td.tags { min-width: 160px; cursor: pointer; border-radius: 6px; }
   td.tags:hover:not(.editing), td.tags:focus-visible { outline: 1px dashed var(--accent); outline-offset: -4px; }
@@ -152,6 +182,7 @@
     background: #2a1717; border: 1px solid var(--danger); color: #fecaca;
     padding: 10px 16px; border-radius: 8px; max-width: 90vw; z-index: 10;
   }
+  .toast.info { background: var(--panel-2); border-color: var(--match); color: var(--text); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -169,7 +200,22 @@
 <main class="layout" id="layout">
   <section>
     <div class="card">
-      <h2>Add samples</h2>
+      <h2>Your sample folders</h2>
+      <form class="add-folder" id="add-folder">
+        <input type="text" id="folder-path" placeholder="Paste a folder path" aria-label="Folder path" autocomplete="off" spellcheck="false">
+        <button class="btn primary" id="add-folder-btn">Add folder</button>
+      </form>
+      <div class="hint" id="folder-hint">Subfolders are included. Your files stay where they are.</div>
+      <div class="scan" id="scan" hidden>
+        <div class="num" id="scan-text" role="status"></div>
+        <div class="progress" id="scan-progress" role="progressbar" aria-label="Scan progress" aria-valuemin="0" aria-valuemax="100"><div id="scan-bar"></div></div>
+        <div class="file" id="scan-file"></div>
+      </div>
+      <details class="scan-errors" id="scan-errors" hidden><summary></summary><ul></ul></details>
+      <ul class="folders" id="folders"></ul>
+
+      <button class="btn link" id="upload-toggle" type="button" aria-expanded="false" aria-controls="upload-panel">Upload files instead</button>
+      <div id="upload-panel" hidden>
       <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose audio files to add">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/></svg>
         <strong>Drop audio files here</strong>
@@ -186,6 +232,7 @@
         <h3><span id="ready-title">Ready to upload</span><button class="btn link" id="clear-finished" hidden>Clear finished</button></h3>
         <ul class="pending" id="pending"></ul>
         <button class="btn primary wide" id="upload" disabled>Upload</button>
+      </div>
       </div>
     </div>
 
@@ -210,6 +257,7 @@
       <thead><tr><th></th><th>File</th><th>BPM</th><th>Key</th><th>Tags</th><th></th></tr></thead>
       <tbody id="library"></tbody>
     </table>
+    <button class="btn more" id="more" type="button" hidden></button>
     <div class="empty" id="empty" hidden></div>
   </section>
 
@@ -234,6 +282,11 @@ const ALLOWED = [".wav", ".mp3", ".flac", ".ogg", ".aiff", ".aif"];
 const PITCHES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const ICON_PLAY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>';
 const ICON_PAUSE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+const icon = (paths) => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const ICON_FOLDER = icon('<path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>');
+const ICON_COPY = icon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>');
+const ICON_CHECK = icon('<path d="M4 12l6 6L20 6"/>');
+const PAGE_SIZE = 200; // library rows shown at first; a big library would freeze the page otherwise
 
 const $ = (id) => document.getElementById(id);
 const player = new Audio();
@@ -245,6 +298,7 @@ const state = {
   editing: null,     // {id, cancel} while a library row's tags are being edited
   pending: [],       // files waiting in "Ready to upload"
   uploading: false,
+  limit: PAGE_SIZE,
 };
 
 // ---------- helpers ----------
@@ -291,8 +345,9 @@ function uploadWithProgress(url, form, onProgress) {
 }
 
 let toastTimer;
-function toast(message) {
+function toast(message, info = false) {
   const t = $("toast");
+  t.classList.toggle("info", info);
   t.textContent = message;
   t.hidden = false;
   clearTimeout(toastTimer);
@@ -451,6 +506,46 @@ player.addEventListener("error", () => {
   refreshPlayButtons();
 });
 
+// ---------- finding files on disk ----------
+
+function iconButton(html, label, name, onClick) {
+  const b = el("button", { className: "icon", type: "button", title: label, innerHTML: html });
+  b.setAttribute("aria-label", `${label}: ${name}`);
+  b.addEventListener("click", () => onClick(b));
+  return b;
+}
+
+function fileButtons(s) {
+  return [
+    iconButton(ICON_FOLDER, "Show in folder", s.filename, () => revealSample(s)),
+    iconButton(ICON_COPY, "Copy path", s.filename, (b) => copyPath(s, b)),
+  ];
+}
+
+async function revealSample(s) {
+  try {
+    await api(`/samples/${encodeURIComponent(s.id)}/reveal`, { method: "POST" });
+  } catch (e) {
+    toast(`Could not show the file: ${e.message}`);
+  }
+}
+
+async function copyPath(s, button) {
+  try {
+    await navigator.clipboard.writeText(s.path);
+  } catch (_) {
+    toast(`Could not copy. The path is: ${s.path}`);
+    return;
+  }
+  button.innerHTML = ICON_CHECK;
+  button.classList.add("ok");
+  setTimeout(() => { button.innerHTML = ICON_COPY; button.classList.remove("ok"); }, 1500);
+}
+
+function whereLine(s) {
+  return el("div", { className: "where", textContent: s.subfolder ? s.subfolder.split("/").join(" / ") : "Uploaded", title: s.path });
+}
+
 // ---------- library ----------
 
 function tagsCell(s) {
@@ -512,21 +607,28 @@ function libraryRow(s) {
   const similar = el("button", { className: "btn", type: "button", textContent: "Find similar" });
   similar.addEventListener("click", () => showSimilar(s.id));
 
-  const del = el("button", { className: "btn ghost", type: "button", textContent: "✕", title: "Delete sample" });
-  del.setAttribute("aria-label", `Delete ${s.filename}`);
+  const del = el("button", { className: "btn ghost", type: "button", textContent: "✕", title: "Remove from library" });
+  del.setAttribute("aria-label", `Remove ${s.filename} from library`);
   del.addEventListener("click", () => deleteSample(s));
 
   const tr = el("tr", {},
     el("td", {}, playButton(s)),
-    el("td", { className: "file" }, el("div", { textContent: s.filename, title: s.filename })),
+    el("td", { className: "file" }, el("div", { textContent: s.filename, title: s.filename }), whereLine(s)),
     el("td", { className: "bpm num", textContent: fmtBpm(s.bpm) }),
     el("td", { className: "key", textContent: fmtKey(s.key) }),
     tagsCell(s),
-    el("td", { className: "actions" }, similar, del),
+    el("td", { className: "actions" }, similar, ...fileButtons(s), del),
   );
   tr.dataset.id = s.id;
   if (s.id === state.similarFor) tr.classList.add("source");
   return tr;
+}
+
+// Uploads first, in the order they were added, then folder samples by subfolder and name.
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+function byLocation(a, b) {
+  if (!a.subfolder || !b.subfolder) return Boolean(a.subfolder) - Boolean(b.subfolder);
+  return collator.compare(a.subfolder, b.subfolder) || collator.compare(a.filename, b.filename);
 }
 
 async function loadLibrary() {
@@ -538,20 +640,24 @@ async function loadLibrary() {
     toast(`Could not load the library: ${e.message}`);
     return;
   }
+  rows.sort(byLocation);
   for (const s of rows) state.samples.set(s.id, s);
 
   // Keep a row whose tags are being edited, so a refresh doesn't throw away the edit.
   const editingRow = state.editing && [...$("library").rows].find((tr) => tr.dataset.id === state.editing.id);
   if (state.editing && !rows.some((s) => s.id === state.editing.id)) state.editing = null;
-  $("library").replaceChildren(...rows.map((s) => (editingRow && s.id === state.editing?.id ? editingRow : libraryRow(s))));
+  const visible = rows.filter((s, i) => i < state.limit || s.id === state.editing?.id);
+  $("library").replaceChildren(...visible.map((s) => (editingRow && s.id === state.editing?.id ? editingRow : libraryRow(s))));
 
   const filtered = [...params.keys()].length > 0;
   const empty = $("empty");
   empty.hidden = rows.length > 0;
   empty.textContent = filtered
     ? "No samples match these filters."
-    : "Your library is empty. Drop some samples on the left to get started.";
-  $("shown").textContent = filtered ? `${rows.length} shown` : "";
+    : "Your library is empty. Add a sample folder to get started.";
+  $("shown").textContent = filtered ? `${rows.length} match${rows.length === 1 ? "" : "es"}` : "";
+  $("more").hidden = rows.length <= state.limit;
+  $("more").textContent = `Show more (${rows.length - state.limit} left)`;
 }
 
 async function loadCount() {
@@ -563,14 +669,26 @@ async function loadCount() {
   }
 }
 
-async function refresh() {
-  await Promise.all([loadCount(), loadTags()]);
+$("more").addEventListener("click", () => {
+  state.limit += PAGE_SIZE;
+  loadLibrary();
+});
+
+async function refreshLibrary() {
+  await Promise.all([loadCount(), loadTags(), loadFolders()]);
   await loadLibrary();
+}
+
+async function refresh() {
+  await refreshLibrary();
   if (state.similarFor) await showSimilar(state.similarFor);
 }
 
 async function deleteSample(s) {
-  if (!confirm(`Delete "${s.filename}" from your library?`)) return;
+  const question = s.folder_id
+    ? `Remove "${s.filename}" from your library?\n\nThe file stays on your disk, and a rescan of its folder will add it again.`
+    : `Delete "${s.filename}" from your library?\n\nThis deletes the uploaded copy.`;
+  if (!confirm(question)) return;
   try {
     await api(`/samples/${encodeURIComponent(s.id)}`, { method: "DELETE" });
   } catch (e) {
@@ -594,8 +712,10 @@ function hitItem(h) {
     playButton(h),
     el("div", { className: "info" },
       el("div", { className: "name", textContent: h.filename, title: h.filename }),
+      whereLine(h),
       el("div", { className: "meta num", textContent: meta }),
       bar,
+      el("div", { className: "file-actions" }, ...fileButtons(h)),
     ),
     el("span", { className: "pct num", textContent: `${Math.round(pct * 100)}%` }),
   );
@@ -635,6 +755,154 @@ function closeSimilar() {
 }
 
 $("close-similar").addEventListener("click", closeSimilar);
+
+// ---------- sample folders ----------
+
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+const baseName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+function folderItem(f) {
+  const rescan = el("button", { className: "btn", type: "button", textContent: f.scanning ? "Scanning…" : "Rescan", disabled: f.scanning });
+  rescan.setAttribute("aria-label", `Rescan ${f.path}`);
+  rescan.addEventListener("click", () => rescanFolder(f, rescan));
+  const remove = el("button", { className: "btn ghost", type: "button", textContent: "Remove" });
+  remove.setAttribute("aria-label", `Remove ${f.path}`);
+  remove.addEventListener("click", () => removeFolder(f));
+  const li = el("li", {},
+    el("div", { className: "top" },
+      el("span", { className: "name", textContent: baseName(f.path), title: f.path }),
+      el("span", { className: "count num", textContent: plural(f.samples, "sample") })),
+    el("div", { className: "path", textContent: f.path }));
+  if (!f.available) li.append(el("div", { className: "missing", textContent: "Folder not found. Is the drive connected?" }));
+  li.append(el("div", { className: "buttons" }, rescan, remove));
+  return li;
+}
+
+async function loadFolders() {
+  try {
+    const folders = await api("/folders");
+    // Rebuilding the list would drop keyboard focus, so only do it when something changed.
+    const key = JSON.stringify(folders);
+    if (key === loadFolders.shown) return;
+    loadFolders.shown = key;
+    $("folders").replaceChildren(...folders.map(folderItem));
+  } catch (e) {
+    toast(`Could not load your folders: ${e.message}`);
+  }
+}
+
+$("add-folder").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("folder-path"), button = $("add-folder-btn");
+  if (!input.value.trim()) { input.focus(); return; }
+  button.disabled = true;
+  try {
+    await api("/folders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: input.value }),
+    });
+    input.value = "";
+    $("toast").hidden = true; // an earlier "could not add" message no longer applies
+    watchScan();
+  } catch (err) {
+    toast(`Could not add the folder: ${err.message}`);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function rescanFolder(f, button) {
+  button.disabled = true;
+  try {
+    await api(`/folders/${encodeURIComponent(f.id)}/rescan`, { method: "POST" });
+    watchScan();
+  } catch (e) {
+    toast(`Could not rescan: ${e.message}`);
+    button.disabled = false;
+  }
+}
+
+async function removeFolder(f) {
+  if (!confirm(`Remove "${f.path}" and its ${plural(f.samples, "sample")} from your library?\n\nThe files stay on your disk, but tags you edited here are lost.`)) return;
+  try {
+    await api(`/folders/${encodeURIComponent(f.id)}`, { method: "DELETE" });
+  } catch (e) {
+    toast(`Could not remove the folder: ${e.message}`);
+    return;
+  }
+  if (state.samples.get(state.playingId)?.folder_id === f.id) stopPlayback();
+  if (state.samples.get(state.similarFor)?.folder_id === f.id) closeSimilar();
+  await refresh();
+}
+
+function renderScan(s) {
+  $("scan").hidden = !s.scanning;
+  if (s.scanning) {
+    const finished = s.done + s.failed;
+    const pct = s.found ? Math.round((finished / s.found) * 100) : 0;
+    $("scan-text").textContent = s.found
+      ? `Scanning: ${finished.toLocaleString()} of ${plural(s.found, "file")}${s.failed ? ` (${s.failed.toLocaleString()} failed)` : ""}`
+      : "Looking for audio files…";
+    $("scan-bar").style.width = `${pct}%`;
+    $("scan-progress").setAttribute("aria-valuenow", pct);
+    $("scan-file").textContent = s.current_file ? baseName(s.current_file) : "";
+    $("scan-file").title = s.current_file ?? "";
+  }
+  const errors = $("scan-errors");
+  errors.hidden = s.scanning || s.errors.length === 0;
+  errors.querySelector("summary").textContent = s.failed
+    ? `${plural(s.failed, "file")} could not be read`
+    : "The last scan had problems";
+  errors.querySelector("ul").replaceChildren(...s.errors.map((e) => el("li", { textContent: `${e.path}: ${e.error}` })));
+}
+
+function scanSummary(s) {
+  const added = s.done - s.skipped;
+  const parts = [`${plural(added, "file")} analysed`];
+  if (s.skipped) parts.push(`${s.skipped.toLocaleString()} unchanged`);
+  if (s.removed) parts.push(`${s.removed.toLocaleString()} removed`);
+  if (s.failed) parts.push(`${s.failed.toLocaleString()} failed`);
+  return `Scan finished: ${parts.join(", ")}.`;
+}
+
+// Poll while a scan runs, refreshing the library every few seconds as files come in.
+let watching = false;
+async function watchScan() {
+  if (watching) return;
+  watching = true;
+  let status, shownDone = 0, lastRefresh = Date.now();
+  try {
+    await loadFolders();
+    for (;;) {
+      status = await api("/folders/scan-status");
+      renderScan(status);
+      if (!status.scanning) break;
+      if (status.done !== shownDone && Date.now() - lastRefresh > 3000) {
+        shownDone = status.done;
+        await refreshLibrary();
+        lastRefresh = Date.now();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  } catch (e) {
+    toast(`Could not follow the scan: ${e.message}`);
+    $("scan").hidden = true;
+    return;
+  } finally {
+    watching = false;
+  }
+  await refresh();
+  if (status.found || !status.errors.length) toast(scanSummary(status), true);
+  else toast(`Scan failed: ${status.errors[0].path}: ${status.errors[0].error}`);
+}
+
+$("upload-toggle").addEventListener("click", () => {
+  const panel = $("upload-panel");
+  panel.hidden = !panel.hidden;
+  $("upload-toggle").textContent = panel.hidden ? "Upload files instead" : "Hide upload";
+  $("upload-toggle").setAttribute("aria-expanded", String(!panel.hidden));
+});
 
 // ---------- upload: stage files, tag them, then upload ----------
 
@@ -793,6 +1061,7 @@ let filterTimer;
 function onFilterChange() {
   clearTimeout(filterTimer);
   filterTimer = setTimeout(async () => {
+    state.limit = PAGE_SIZE;
     await loadLibrary();
     if (state.similarFor) await showSimilar(state.similarFor);
   }, 250);
@@ -806,6 +1075,8 @@ $("clear").addEventListener("click", () => {
 });
 
 refresh();
+// Pick up a scan that was already running when the page was opened.
+api("/folders/scan-status").then((s) => { if (s.scanning) watchScan(); else renderScan(s); }).catch(() => {});
 </script>
 </body>
 </html>

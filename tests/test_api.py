@@ -18,9 +18,13 @@ def test_root_serves_the_web_page(client):
     html = r.text
     assert "<title>StemSearch</title>" in html
     for element_id in ('id="drop"', 'id="library"', 'id="similar"', 'id="bpm-min"', 'id="key"', 'id="tag"',
-                       'id="apply-all"', 'id="pending"', 'id="upload"'):
+                       'id="apply-all"', 'id="pending"', 'id="upload"', 'id="add-folder"', 'id="folder-path"',
+                       'id="folders"', 'id="scan-progress"', 'id="upload-toggle"'):
         assert element_id in html
     assert '"/tags"' in html and '"PATCH"' in html
+    for text in ("Your sample folders", "Add folder", "Rescan", "Remove", "Upload files instead",
+                 "Show in folder", "Copy path", "/folders/scan-status", "/reveal"):
+        assert text in html
 
 
 def test_api_docs_still_available_and_page_not_in_schema(client):
