@@ -27,3 +27,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = [
+  "ignore::UserWarning:librosa",
+  "ignore::RuntimeWarning:numba",
+  "ignore::DeprecationWarning",
+]
