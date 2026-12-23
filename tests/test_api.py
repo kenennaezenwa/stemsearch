@@ -18,12 +18,12 @@ def test_root_serves_the_web_page(client):
     html = r.text
     assert "<title>StemSearch</title>" in html
     for element_id in ('id="drop"', 'id="library"', 'id="similar"', 'id="bpm-min"', 'id="key"', 'id="tag"',
-                       'id="apply-all"', 'id="pending"', 'id="upload"', 'id="add-folder"', 'id="folder-path"',
-                       'id="folders"', 'id="scan-progress"', 'id="upload-toggle"'):
+                       'id="apply-all"', 'id="pending"', 'id="upload"', 'id="link-folder"', 'id="folder-path"',
+                       'id="linked"', 'id="scan-progress"', 'data-view="uploads"', 'data-view="linked"'):
         assert element_id in html
     assert '"/tags"' in html and '"PATCH"' in html
-    for text in ("Your sample folders", "Add folder", "Rescan", "Remove", "Upload files instead",
-                 "Show in folder", "Copy path", "/folders/scan-status", "/reveal"):
+    for text in ("My Uploads", "Linked Folder", "Rescan", "Unlink", "Are you sure",
+                 "Show in folder", "Copy path", "/linked-folder/scan-status", "/reveal"):
         assert text in html
 
 
@@ -150,7 +150,7 @@ def test_delete_removes_sample_and_audio(client, tmp_path):
     assert client.delete(f"/samples/{gone['id']}").status_code == 204
     assert client.get(f"/samples/{gone['id']}").status_code == 404
     assert client.get(f"/samples/{gone['id']}/audio").status_code == 404
-    assert not list((tmp_path / "audio").glob(f"{gone['id']}.*"))
+    assert not (tmp_path / "uploads" / gone["id"]).exists()
     assert [s["id"] for s in client.get("/samples").json()] == [keep["id"]]
     assert client.get("/health").json()["samples"] == 1
     # the remaining sample still searches correctly after the row is removed

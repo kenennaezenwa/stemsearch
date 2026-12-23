@@ -49,7 +49,7 @@
   }
 
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
-  .card + .card { margin-top: 16px; }
+  section > .card:not([hidden]) ~ .card { margin-top: 16px; }
   .card h2 { margin: 0 0 12px; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-weight: 600; }
   h3 { margin: 16px 0 8px; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; }
 
@@ -108,25 +108,42 @@
   .progress { height: 3px; background: var(--panel-2); border-radius: 2px; overflow: hidden; margin-top: 6px; }
   .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
 
+  .tabs { display: flex; gap: 4px; }
+  .tabs button {
+    background: none; border: 1px solid transparent; border-radius: 8px; padding: 6px 14px; cursor: pointer;
+    color: var(--muted); font-weight: 600; white-space: nowrap;
+  }
+  .tabs button:hover { color: var(--text); }
+  .tabs button[aria-selected=true] { background: var(--panel-2); border-color: var(--accent); color: var(--text); }
+  .tabs .num { font-weight: 400; color: var(--muted); margin-left: 4px; }
+  @media (max-width: 700px) { header { flex-wrap: wrap; } }
+
+  dialog {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 20px; width: min(520px, 92vw); max-height: 85vh; overflow: auto;
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+  dialog h2 { margin: 0 0 10px; font-size: 16px; overflow-wrap: anywhere; }
+  dialog p { margin: 0 0 10px; color: var(--muted); overflow-wrap: anywhere; }
+  dialog .buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .btn.danger { background: #7f1d1d; border-color: var(--danger); color: white; }
+
   .add-folder { display: flex; gap: 8px; }
   .add-folder input { flex: 1; min-width: 0; }
-  .folders { list-style: none; margin: 12px 0 0; padding: 0; max-height: 360px; overflow: auto; }
-  .folders li { padding: 10px 0; border-top: 1px solid var(--border); }
-  .folders .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-  .folders .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .folders .count { font-size: 12px; color: var(--muted); flex-shrink: 0; }
-  .folders .path { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; margin: 2px 0 6px; }
-  .folders .buttons { display: flex; gap: 8px; align-items: center; }
-  .folders .btn { padding: 3px 10px; font-size: 12px; }
-  .folders .missing { font-size: 12px; color: var(--danger); margin-bottom: 6px; }
+  .folder { margin-bottom: 14px; }
+  .folder .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .folder .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folder .count { font-size: 12px; color: var(--muted); flex-shrink: 0; }
+  .folder .path { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; margin: 2px 0 6px; }
+  .folder .buttons { display: flex; gap: 8px; align-items: center; }
+  .folder .btn { padding: 3px 10px; font-size: 12px; }
+  .folder .missing { font-size: 12px; color: var(--danger); margin-bottom: 6px; }
   .scan { margin-top: 12px; font-size: 12px; }
   .scan .progress { height: 6px; border-radius: 3px; margin: 6px 0; }
   .scan .file { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scan-errors { margin-top: 10px; font-size: 12px; color: var(--muted); }
   .scan-errors summary { cursor: pointer; color: var(--danger); }
   .scan-errors ul { margin: 6px 0 0; padding-left: 16px; max-height: 140px; overflow: auto; overflow-wrap: anywhere; }
-  #upload-toggle { margin-top: 14px; }
-  #upload-panel { margin-top: 12px; }
 
   .lib-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
   .lib-head h1 { margin: 0; font-size: 20px; }
@@ -192,30 +209,34 @@
     <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="2" y="9" width="3" height="6" rx="1.5"/><rect x="7" y="5" width="3" height="14" rx="1.5"/><rect x="12" y="2" width="3" height="20" rx="1.5"/><rect x="17" y="7" width="3" height="10" rx="1.5"/></svg>
     StemSearch
   </div>
-  <span class="badge num" id="count">0 samples</span>
+  <div class="tabs" role="tablist" aria-label="Area">
+    <button role="tab" type="button" data-view="uploads">My Uploads<span class="num"></span></button>
+    <button role="tab" type="button" data-view="linked">Linked Folder<span class="num"></span></button>
+  </div>
   <span class="spacer"></span>
   <a href="/docs">API docs</a>
 </header>
 
 <main class="layout" id="layout">
   <section>
-    <div class="card">
-      <h2>Your sample folders</h2>
-      <form class="add-folder" id="add-folder">
+    <div class="card" data-panel="linked" hidden>
+      <h2>Linked folder</h2>
+      <div id="linked"></div>
+      <form class="add-folder" id="link-folder">
         <input type="text" id="folder-path" placeholder="Paste a folder path" aria-label="Folder path" autocomplete="off" spellcheck="false">
-        <button class="btn primary" id="add-folder-btn">Add folder</button>
+        <button class="btn primary" id="link-folder-btn">Link folder</button>
       </form>
-      <div class="hint" id="folder-hint">Subfolders are included. Your files stay where they are.</div>
+      <div class="hint">One folder at a time, with all its subfolders. Your files stay where they are and are never changed.</div>
       <div class="scan" id="scan" hidden>
         <div class="num" id="scan-text" role="status"></div>
         <div class="progress" id="scan-progress" role="progressbar" aria-label="Scan progress" aria-valuemin="0" aria-valuemax="100"><div id="scan-bar"></div></div>
         <div class="file" id="scan-file"></div>
       </div>
       <details class="scan-errors" id="scan-errors" hidden><summary></summary><ul></ul></details>
-      <ul class="folders" id="folders"></ul>
+    </div>
 
-      <button class="btn link" id="upload-toggle" type="button" aria-expanded="false" aria-controls="upload-panel">Upload files instead</button>
-      <div id="upload-panel" hidden>
+    <div class="card" data-panel="uploads" hidden>
+      <h2>Add to My Uploads</h2>
       <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose audio files to add">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/></svg>
         <strong>Drop audio files here</strong>
@@ -233,7 +254,7 @@
         <ul class="pending" id="pending"></ul>
         <button class="btn primary wide" id="upload" disabled>Upload</button>
       </div>
-      </div>
+      <div class="hint">Files are copied into StemSearch. Linking or rescanning a folder never changes them.</div>
     </div>
 
     <div class="card">
@@ -250,7 +271,7 @@
 
   <section class="card">
     <div class="lib-head">
-      <h1>Library</h1>
+      <h1 id="view-title">My Uploads</h1>
       <span class="muted num" id="shown"></span>
     </div>
     <table>
@@ -273,6 +294,7 @@
   </aside>
 </main>
 
+<dialog id="dialog"></dialog>
 <div class="toast" id="toast" role="alert" hidden></div>
 
 <script>
@@ -299,6 +321,8 @@ const state = {
   pending: [],       // files waiting in "Ready to upload"
   uploading: false,
   limit: PAGE_SIZE,
+  view: "uploads",   // which tab is open
+  linked: null,      // the linked folder from GET /linked-folder
 };
 
 // ---------- helpers ----------
@@ -378,6 +402,39 @@ function filterParams() {
   return p;
 }
 
+// ---------- dialogs ----------
+
+// Ask a question. Resolves to the chosen action's value, or null if cancelled.
+// body is a list of texts or nodes; an action's onPick may return a value to resolve with, or false to stay open.
+function ask({ title, body = [], actions, cancel = "Cancel" }) {
+  return new Promise((resolve) => {
+    const d = $("dialog");
+    let answer = null;
+    const buttons = actions.map((a) => {
+      const b = el("button", { className: `btn ${a.style ?? ""}`, type: "button", textContent: a.label });
+      b.addEventListener("click", () => {
+        const picked = a.onPick ? a.onPick() : a.value;
+        if (picked === false) return;
+        answer = picked;
+        d.close();
+      });
+      return b;
+    });
+    if (cancel) {
+      const c = el("button", { className: "btn", type: "button", textContent: cancel });
+      c.addEventListener("click", () => d.close());
+      buttons.unshift(c);
+    }
+    const heading = el("h2", { textContent: title, id: "dialog-title" });
+    d.setAttribute("aria-labelledby", "dialog-title");
+    d.replaceChildren(heading,
+      ...body.map((b) => (typeof b === "string" ? el("p", { textContent: b }) : b)),
+      el("div", { className: "buttons" }, ...buttons));
+    d.addEventListener("close", () => resolve(answer), { once: true });
+    d.showModal();
+  });
+}
+
 // ---------- tag picker ----------
 // A text box (comma-separated) plus a chip for every tag in the library.
 // The text box is the source of truth; chips toggle a tag in it and light up when it is there.
@@ -434,7 +491,7 @@ function renderAllChips() {
 function renderTagFilter() {
   const select = $("tag");
   const current = select.value;
-  const options = state.tags.map(({ tag, count }) => el("option", { value: tag, textContent: `${tag} (${count})` }));
+  const options = state.tags.map(({ tag, count }) => el("option", { value: tag, textContent: tag }));
   select.replaceChildren(el("option", { value: "", textContent: "Any tag" }), ...options);
   const stillThere = state.tags.some((t) => t.tag === current);
   select.value = stillThere ? current : "";
@@ -542,9 +599,15 @@ async function copyPath(s, button) {
   setTimeout(() => { button.innerHTML = ICON_COPY; button.classList.remove("ok"); }, 1500);
 }
 
-function whereLine(s) {
-  return el("div", { className: "where", textContent: s.subfolder ? s.subfolder.split("/").join(" / ") : "Uploaded", title: s.path });
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+// Where a sample lives: its subfolder, or when it was uploaded. Tells files with the same name apart.
+function whereText(s) {
+  if (s.subfolder) return s.subfolder.split("/").join(" / ");
+  return s.added ? `Uploaded ${dateFormat.format(new Date(s.added))}` : "Uploaded";
 }
+
+const whereLine = (s) => el("div", { className: "where", textContent: whereText(s), title: s.path });
 
 // ---------- library ----------
 
@@ -607,8 +670,8 @@ function libraryRow(s) {
   const similar = el("button", { className: "btn", type: "button", textContent: "Find similar" });
   similar.addEventListener("click", () => showSimilar(s.id));
 
-  const del = el("button", { className: "btn ghost", type: "button", textContent: "✕", title: "Remove from library" });
-  del.setAttribute("aria-label", `Remove ${s.filename} from library`);
+  const del = el("button", { className: "btn ghost", type: "button", textContent: "✕", title: s.area === "linked" ? "Remove from library" : "Delete upload" });
+  del.setAttribute("aria-label", `${del.title}: ${s.filename}`);
   del.addEventListener("click", () => deleteSample(s));
 
   const tr = el("tr", {},
@@ -624,7 +687,7 @@ function libraryRow(s) {
   return tr;
 }
 
-// Uploads first, in the order they were added, then folder samples by subfolder and name.
+// Uploads first, in the order they were added, then linked samples by subfolder and name.
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 function byLocation(a, b) {
   if (!a.subfolder || !b.subfolder) return Boolean(a.subfolder) - Boolean(b.subfolder);
@@ -633,6 +696,9 @@ function byLocation(a, b) {
 
 async function loadLibrary() {
   const params = filterParams();
+  const filtered = [...params.keys()].length > 0;
+  const view = state.view;
+  params.set("area", view);
   let rows;
   try {
     rows = await api(`/samples?${params}`);
@@ -640,6 +706,7 @@ async function loadLibrary() {
     toast(`Could not load the library: ${e.message}`);
     return;
   }
+  if (view !== state.view) return; // the user switched tabs meanwhile
   rows.sort(byLocation);
   for (const s of rows) state.samples.set(s.id, s);
 
@@ -649,21 +716,48 @@ async function loadLibrary() {
   const visible = rows.filter((s, i) => i < state.limit || s.id === state.editing?.id);
   $("library").replaceChildren(...visible.map((s) => (editingRow && s.id === state.editing?.id ? editingRow : libraryRow(s))));
 
-  const filtered = [...params.keys()].length > 0;
   const empty = $("empty");
   empty.hidden = rows.length > 0;
   empty.textContent = filtered
     ? "No samples match these filters."
-    : "Your library is empty. Add a sample folder to get started.";
+    : EMPTY_TEXT[view]();
   $("shown").textContent = filtered ? `${rows.length} match${rows.length === 1 ? "" : "es"}` : "";
   $("more").hidden = rows.length <= state.limit;
   $("more").textContent = `Show more (${rows.length - state.limit} left)`;
 }
 
+const EMPTY_TEXT = {
+  uploads: () => "No uploads yet. Drop some samples on the left to get started.",
+  linked: () => (state.linked ? "No samples found in this folder yet." : "No folder is linked. Paste a folder path on the left to index it."),
+};
+const TITLES = { uploads: "My Uploads", linked: "Linked Folder" };
+
+function showTabs() {
+  for (const tab of document.querySelectorAll("[data-view]")) tab.setAttribute("aria-selected", String(tab.dataset.view === state.view));
+  for (const panel of document.querySelectorAll("[data-panel]")) panel.hidden = panel.dataset.panel !== state.view;
+  $("view-title").textContent = TITLES[state.view];
+}
+
+async function openView(view) {
+  state.editing?.cancel();
+  state.view = view;
+  state.limit = PAGE_SIZE;
+  history.replaceState(null, "", `#${view}`);
+  showTabs();
+  await loadLibrary();
+}
+
+for (const tab of document.querySelectorAll("[data-view]")) {
+  tab.addEventListener("click", () => openView(tab.dataset.view));
+}
+
 async function loadCount() {
   try {
-    const { samples } = await api("/health");
-    $("count").textContent = `${samples} sample${samples === 1 ? "" : "s"}`;
+    const { areas } = await api("/health");
+    for (const [area, n] of Object.entries(areas)) {
+      document.querySelector(`[data-view=${area}] .num`).textContent = n.toLocaleString();
+    }
+    return areas;
   } catch (e) {
     toast(`Could not reach StemSearch: ${e.message}`);
   }
@@ -675,7 +769,7 @@ $("more").addEventListener("click", () => {
 });
 
 async function refreshLibrary() {
-  await Promise.all([loadCount(), loadTags(), loadFolders()]);
+  await Promise.all([loadCount(), loadTags(), loadLinked()]);
   await loadLibrary();
 }
 
@@ -685,17 +779,23 @@ async function refresh() {
 }
 
 async function deleteSample(s) {
-  const question = s.folder_id
-    ? `Remove "${s.filename}" from your library?\n\nThe file stays on your disk, and a rescan of its folder will add it again.`
-    : `Delete "${s.filename}" from your library?\n\nThis deletes the uploaded copy.`;
-  if (!confirm(question)) return;
+  const ok = await ask(s.area === "linked" ? {
+    title: `Remove "${s.filename}" from the library?`,
+    body: ["The file stays on your disk, and the next rescan of the linked folder adds it again."],
+    actions: [{ label: "Remove", value: true, style: "danger" }],
+  } : {
+    title: `Are you sure you want to delete "${s.filename}"?`,
+    body: ["This deletes the copy in My Uploads. It cannot be undone."],
+    actions: [{ label: "Delete", value: true, style: "danger" }],
+  });
+  if (!ok) return;
+  if (state.playingId === s.id) stopPlayback(); // Windows cannot delete a file that is open
   try {
     await api(`/samples/${encodeURIComponent(s.id)}`, { method: "DELETE" });
   } catch (e) {
     toast(`Could not delete: ${e.message}`);
     return;
   }
-  if (state.playingId === s.id) stopPlayback();
   if (state.similarFor === s.id) closeSimilar();
   if (state.editing?.id === s.id) state.editing = null;
   await refresh();
@@ -756,66 +856,87 @@ function closeSimilar() {
 
 $("close-similar").addEventListener("click", closeSimilar);
 
-// ---------- sample folders ----------
+// ---------- linked folder ----------
 
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 const baseName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-function folderItem(f) {
+function linkedInfo(f) {
   const rescan = el("button", { className: "btn", type: "button", textContent: f.scanning ? "Scanning…" : "Rescan", disabled: f.scanning });
-  rescan.setAttribute("aria-label", `Rescan ${f.path}`);
-  rescan.addEventListener("click", () => rescanFolder(f, rescan));
-  const remove = el("button", { className: "btn ghost", type: "button", textContent: "Remove" });
-  remove.setAttribute("aria-label", `Remove ${f.path}`);
-  remove.addEventListener("click", () => removeFolder(f));
-  const li = el("li", {},
+  rescan.addEventListener("click", () => rescanFolder(rescan));
+  const unlink = el("button", { className: "btn ghost", type: "button", textContent: "Unlink" });
+  unlink.addEventListener("click", unlinkFolder);
+  const box = el("div", { className: "folder" },
     el("div", { className: "top" },
       el("span", { className: "name", textContent: baseName(f.path), title: f.path }),
       el("span", { className: "count num", textContent: plural(f.samples, "sample") })),
     el("div", { className: "path", textContent: f.path }));
-  if (!f.available) li.append(el("div", { className: "missing", textContent: "Folder not found. Is the drive connected?" }));
-  li.append(el("div", { className: "buttons" }, rescan, remove));
-  return li;
+  if (!f.available) box.append(el("div", { className: "missing", textContent: "Folder not found. Is the drive connected?" }));
+  box.append(el("div", { className: "buttons" }, rescan, unlink));
+  return box;
 }
 
-async function loadFolders() {
+async function loadLinked() {
   try {
-    const folders = await api("/folders");
-    // Rebuilding the list would drop keyboard focus, so only do it when something changed.
-    const key = JSON.stringify(folders);
-    if (key === loadFolders.shown) return;
-    loadFolders.shown = key;
-    $("folders").replaceChildren(...folders.map(folderItem));
+    const f = await api("/linked-folder");
+    // Rebuilding the panel would drop keyboard focus, so only do it when something changed.
+    const key = JSON.stringify(f);
+    if (key === loadLinked.shown) return;
+    loadLinked.shown = key;
+    state.linked = f;
+    $("linked").replaceChildren(...(f ? [linkedInfo(f)] : []));
+    $("link-folder-btn").textContent = f ? "Replace" : "Link folder";
+    $("folder-path").placeholder = f ? "Paste another folder path to replace it" : "Paste a folder path";
   } catch (e) {
-    toast(`Could not load your folders: ${e.message}`);
+    toast(`Could not load the linked folder: ${e.message}`);
   }
 }
 
-$("add-folder").addEventListener("submit", async (e) => {
+// What the user should know before the current linked folder's samples leave the library.
+function leavingWarnings(f) {
+  return [
+    `${plural(f.samples, "sample")} from ${f.path} will leave the library. The files stay on your disk, and My Uploads is not affected.`,
+    "Tags you edited are remembered: they come back if you link the same folder again.",
+  ];
+}
+
+$("link-folder").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const input = $("folder-path"), button = $("add-folder-btn");
-  if (!input.value.trim()) { input.focus(); return; }
+  const input = $("folder-path"), button = $("link-folder-btn");
+  const path = input.value.trim();
+  if (!path) { input.focus(); return; }
+  await loadLinked();
+  const old = state.linked;
+  if (old) {
+    const ok = await ask({
+      title: "Replace the linked folder?",
+      body: leavingWarnings(old),
+      actions: [{ label: "Replace", value: true, style: "danger" }],
+    });
+    if (!ok) return;
+  }
   button.disabled = true;
   try {
-    await api("/folders", {
-      method: "POST",
+    await api("/linked-folder", {
+      method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: input.value }),
+      body: JSON.stringify({ path, replace: Boolean(old) }),
     });
     input.value = "";
-    $("toast").hidden = true; // an earlier "could not add" message no longer applies
+    $("toast").hidden = true; // an earlier "could not link" message no longer applies
+    if (old) linkedSamplesGone();
     watchScan();
   } catch (err) {
-    toast(`Could not add the folder: ${err.message}`);
+    toast(`Could not link the folder: ${err.message}`);
   } finally {
     button.disabled = false;
   }
 });
 
-async function rescanFolder(f, button) {
+async function rescanFolder(button) {
   button.disabled = true;
   try {
-    await api(`/folders/${encodeURIComponent(f.id)}/rescan`, { method: "POST" });
+    await api("/linked-folder/rescan", { method: "POST" });
     watchScan();
   } catch (e) {
     toast(`Could not rescan: ${e.message}`);
@@ -823,16 +944,27 @@ async function rescanFolder(f, button) {
   }
 }
 
-async function removeFolder(f) {
-  if (!confirm(`Remove "${f.path}" and its ${plural(f.samples, "sample")} from your library?\n\nThe files stay on your disk, but tags you edited here are lost.`)) return;
+function linkedSamplesGone() {
+  if (state.samples.get(state.playingId)?.area === "linked") stopPlayback();
+  if (state.samples.get(state.similarFor)?.area === "linked") closeSimilar();
+}
+
+async function unlinkFolder() {
+  await loadLinked();
+  if (!state.linked) return;
+  const ok = await ask({
+    title: "Unlink this folder?",
+    body: leavingWarnings(state.linked),
+    actions: [{ label: "Unlink", value: true, style: "danger" }],
+  });
+  if (!ok) return;
   try {
-    await api(`/folders/${encodeURIComponent(f.id)}`, { method: "DELETE" });
+    await api("/linked-folder", { method: "DELETE" });
   } catch (e) {
-    toast(`Could not remove the folder: ${e.message}`);
+    toast(`Could not unlink the folder: ${e.message}`);
     return;
   }
-  if (state.samples.get(state.playingId)?.folder_id === f.id) stopPlayback();
-  if (state.samples.get(state.similarFor)?.folder_id === f.id) closeSimilar();
+  linkedSamplesGone();
   await refresh();
 }
 
@@ -873,9 +1005,9 @@ async function watchScan() {
   watching = true;
   let status, shownDone = 0, lastRefresh = Date.now();
   try {
-    await loadFolders();
+    await refreshLibrary();
     for (;;) {
-      status = await api("/folders/scan-status");
+      status = await api("/linked-folder/scan-status");
       renderScan(status);
       if (!status.scanning) break;
       if (status.done !== shownDone && Date.now() - lastRefresh > 3000) {
@@ -896,13 +1028,6 @@ async function watchScan() {
   if (status.found || !status.errors.length) toast(scanSummary(status), true);
   else toast(`Scan failed: ${status.errors[0].path}: ${status.errors[0].error}`);
 }
-
-$("upload-toggle").addEventListener("click", () => {
-  const panel = $("upload-panel");
-  panel.hidden = !panel.hidden;
-  $("upload-toggle").textContent = panel.hidden ? "Upload files instead" : "Hide upload";
-  $("upload-toggle").setAttribute("aria-expanded", String(!panel.hidden));
-});
 
 // ---------- upload: stage files, tag them, then upload ----------
 
@@ -1074,9 +1199,18 @@ $("clear").addEventListener("click", () => {
   onFilterChange();
 });
 
-refresh();
-// Pick up a scan that was already running when the page was opened.
-api("/folders/scan-status").then((s) => { if (s.scanning) watchScan(); else renderScan(s); }).catch(() => {});
+async function start() {
+  const areas = await loadCount();
+  const wanted = location.hash.slice(1);
+  // Open the area that has something in it, unless the address says which.
+  state.view = wanted in TITLES ? wanted : areas && !areas.uploads && areas.linked ? "linked" : "uploads";
+  showTabs();
+  await refresh();
+  // Pick up a scan that was already running when the page was opened.
+  const status = await api("/linked-folder/scan-status");
+  if (status.scanning) watchScan(); else renderScan(status);
+}
+start().catch((e) => toast(`Could not reach StemSearch: ${e.message}`));
 </script>
 </body>
 </html>

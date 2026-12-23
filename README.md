@@ -2,7 +2,7 @@
 
 ![tests](https://github.com/kenennaezenwa/stemsearch/actions/workflows/ci.yml/badge.svg)
 
-**A search engine for music samples and loops.** Point it at your sample folders once. Then find sounds that are *similar* to one you like, or filter by tempo and key, instead of scrolling through folders.
+**A search engine for music samples and loops.** Link your sample folder, or upload files. Then find sounds that are *similar* to one you like, or filter by tempo and key, instead of scrolling through folders.
 
 ![StemSearch web page: a sample library with BPM, key and tags, and a "Similar to" panel ranking the closest matches](docs/screenshot.png)
 *Find similar: pick a loop and get the closest matches from your library, ranked by sound, with BPM, key and tags.*
@@ -11,7 +11,7 @@ I make music in FL Studio, and I built this because digging through thousands of
 
 ## What it does
 
-- **Indexes the folders you already have:** scans them with all their subfolders, without copying or moving anything, and tags samples from folder names.
+- **Two areas, kept apart:** *My Uploads* holds copies that belong to StemSearch; the *Linked Folder* indexes a folder you already have, in place, with all its subfolders.
 - **Analyses every sample:** estimates BPM, musical key and a 64-number "sound fingerprint" (timbre, harmony, brightness, rhythm).
 - **Find similar:** the samples whose fingerprints are closest (cosine similarity) to a sample you pick, or to a clip you upload.
 - **Filter:** by BPM range, key and your own tags, on their own or combined with similarity.
@@ -28,44 +28,52 @@ python -m stemsearch
 
 The server only listens on `127.0.0.1`, so nothing else on your network can reach it. (For development, `python -m stemsearch --reload` restarts on code changes.)
 
-Open http://localhost:8000 for the web page: paste a folder path and click **Add folder**. Then filter by BPM, key and tag, play samples, click **Find similar** on any of them, and use **Show in folder** or **Copy path** to get the file into your DAW. You can also upload files instead. The interactive API docs are at http://localhost:8000/docs.
+Open http://localhost:8000 for the web page: drop files into **My Uploads**, or paste a folder path under **Linked Folder**. Then filter by BPM, key and tag, play samples, click **Find similar** on any of them, and use **Show in folder** or **Copy path** to get the file into your DAW. The interactive API docs are at http://localhost:8000/docs.
 
-### Index your sample folders
+### My Uploads and the Linked Folder
 
-Add folders on the web page or through the API. Files are indexed in place: nothing is copied, moved or changed.
+| | My Uploads | Linked Folder |
+| --- | --- | --- |
+| Where the audio lives | Copied into `data/uploads/<id>/<original name>` | Stays in your own folder; nothing is copied, moved or changed |
+| How many | As many files as you like | One folder at a time, including its subfolders |
+| Who removes files | Only you, after "Are you sure?" | StemSearch never deletes them; it only drops them from the index |
+
+Both accept `.wav`, `.mp3`, `.flac`, `.ogg`, `.aiff` and `.aif`. Rescanning, replacing or unlinking the folder never touches My Uploads.
 
 ```bash
-curl -X POST http://localhost:8000/folders -H "Content-Type: application/json" -d '{"path": "/Users/me/Music/Packs"}'
-curl http://localhost:8000/folders/scan-status
+curl -X PUT http://localhost:8000/linked-folder -H "Content-Type: application/json" -d '{"path": "/Users/me/Music/Packs"}'
+curl http://localhost:8000/linked-folder/scan-status
 ```
 
-- Every subfolder is scanned for `.wav`, `.mp3`, `.flac`, `.ogg`, `.aiff` and `.aif` files, in the background and on several CPU cores.
+- The folder is scanned in the background, on several CPU cores.
 - Folder names become tags: a file in `Packs/Drums/Kicks` is tagged `drums` and `kicks`. Generic names such as "samples", "packs" and "audio" are ignored.
-- A rescan only analyses new and changed files (by size and modified time), and drops deleted ones. Tags you edited are kept.
-- Adding a folder that contains one you already added merges the two.
+- A rescan only analyses new and changed files (by size and modified time), and drops deleted ones.
+- Linking another folder replaces the current one, after a confirmation. Tags you edited are remembered by file path, so they come back if you link the same folder again.
 
-To upload copies instead, for example to a server in Docker, use `python scripts/index_folder.py ~/Music/Samples/Drums --tags drums`.
+To upload a whole folder from the command line: `python scripts/index_folder.py ~/Music/Samples/Drums --tags drums`.
+
+Data from earlier versions is converted on the first start, with a backup in `data/backup-before-two-areas`. If you had several folders, the first one stays linked.
 
 ## API
 
 | Method | Path | What it does |
 | --- | --- | --- |
 | GET | `/health` | Status and number of indexed samples |
-| POST | `/samples?tags=drums,loop` | Upload and analyse a sample |
-| GET | `/samples?bpm_min=120&bpm_max=130&key=A minor&tag=drums` | List samples matching filters |
+| POST | `/samples?tags=drums,loop` | Copy a sample into My Uploads and analyse it |
+| GET | `/samples?area=uploads&bpm_min=120&bpm_max=130&key=A minor&tag=drums` | List samples matching filters (`area`: `uploads` or `linked`) |
 | GET | `/samples/{id}` | One sample's details |
 | GET | `/samples/{id}/audio` | Stream the audio from its original location (supports seeking) |
 | POST | `/samples/{id}/reveal` | Open the file's folder in Explorer or Finder, with the file selected |
-| DELETE | `/samples/{id}` | Remove a sample. Deletes the stored copy of an upload, never a file in a library folder |
+| DELETE | `/samples/{id}` | Delete an upload and its file, or drop a linked sample from the index (never its file) |
 | PATCH | `/samples/{id}` | Replace a sample's tags: `{"tags": ["beat", "dark"]}` |
 | GET | `/tags` | Every tag with its sample count, alphabetical |
 | GET | `/samples/{id}/similar?k=10` | Most similar samples (filters optional) |
 | POST | `/search?k=10` | Upload a clip and find the closest samples |
-| POST | `/folders` | Add a library folder and start scanning it: `{"path": "/full/path"}` |
-| GET | `/folders` | Library folders with their sample counts |
-| DELETE | `/folders/{id}` | Remove a folder and its samples from the index (files stay on disk) |
-| POST | `/folders/{id}/rescan` | Pick up new, changed and deleted files |
-| GET | `/folders/scan-status` | Scan progress: files found, done and failed, and the current file |
+| GET | `/linked-folder` | The linked folder with its sample count, or `null` |
+| PUT | `/linked-folder` | Link a folder and scan it: `{"path": "/full/path"}`. 409 if one is linked already, unless `"replace": true` |
+| DELETE | `/linked-folder` | Unlink it (files stay on disk) |
+| POST | `/linked-folder/rescan` | Pick up new, changed and deleted files |
+| GET | `/linked-folder/scan-status` | Scan progress: files found, done and failed, and the current file |
 
 ### Configuration
 
@@ -104,7 +112,7 @@ docker build -t stemsearch .
 docker run -p 127.0.0.1:8000:8000 -v $(pwd)/data:/data stemsearch
 ```
 
-Keep the `127.0.0.1:` part: it stops other computers on your network from reaching the server. To use library folders in Docker, mount them too (`-v ~/Music/Packs:/packs:ro`) and add `/packs`. "Show in folder" does not work from inside a container.
+Keep the `127.0.0.1:` part: it stops other computers on your network from reaching the server. To link a folder in Docker, mount it too (`-v ~/Music/Packs:/packs:ro`) and link `/packs`. "Show in folder" does not work from inside a container.
 
 ## Roadmap
 

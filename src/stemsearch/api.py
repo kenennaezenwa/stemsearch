@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
-import shutil
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 import librosa
 from fastapi import FastAPI, File, HTTPException, Query, Response, UploadFile
@@ -16,12 +16,15 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .analysis import EMBEDDING_DIM, analyse, load
 from .index import MemoryIndex, Sample
-from .library import MEDIA_TYPES, FolderConflict, FolderError, Library, subfolder
+from .linked import MEDIA_TYPES, AlreadyLinked, FolderError, LinkedFolder, subfolder
+from .migrate import migrate
 from .reveal import reveal
+from .uploads import FileInUse, Uploads
 
 ALLOWED = set(MEDIA_TYPES)
 STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_MAX_MB = 50.0
+Area = Literal["uploads", "linked"]
 
 
 def _max_mb() -> float:
@@ -39,23 +42,27 @@ class TagsUpdate(BaseModel):
     tags: list[str] = Field(max_length=50, description="replaces the sample's tags; lowercased, trimmed, de-duplicated")
 
 
-class FolderAdd(BaseModel):
+class LinkFolder(BaseModel):
     path: str = Field(min_length=1, description="full path of a folder on this computer")
+    replace: bool = Field(False, description="confirm replacing the folder that is linked now")
 
 
 def create_app(data_dir: str | None = None) -> FastAPI:
     data = Path(data_dir or os.environ.get("STEMSEARCH_DATA", "data"))
-    audio_dir = data / "audio"
-    audio_dir.mkdir(parents=True, exist_ok=True)
+    data.mkdir(parents=True, exist_ok=True)
+    migrate(data)
     index = MemoryIndex(EMBEDDING_DIM, path=data)
-    library = Library(data, index, exclude=audio_dir)
+    uploads = Uploads(data / "uploads", index)
+    linked = LinkedFolder(data, index, uploads.directory)
+    tmp_dir = data / "tmp"  # on the same drive as the uploads, so finished files can simply be moved
+    tmp_dir.mkdir(exist_ok=True)
     max_mb = _max_mb()
     max_bytes = int(max_mb * 1024 * 1024)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         yield
-        library.close()
+        linked.close()
 
     app = FastAPI(title="StemSearch", version=__version__, lifespan=lifespan)
     app.state.max_bytes = max_bytes
@@ -64,7 +71,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         suffix = Path(file.filename or "").suffix.lower()
         if suffix not in ALLOWED:
             raise HTTPException(415, f"unsupported file type {suffix!r}; use one of {sorted(ALLOWED)}")
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(suffix=suffix, dir=tmp_dir, delete=False) as tmp:
             size = 0
             while chunk := file.file.read(1 << 20):
                 size += len(chunk)
@@ -83,14 +90,13 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             raise HTTPException(422, f"could not read audio: {exc}") from exc
 
     def _audio_path(s: Sample) -> Path:
-        """The original file for folder samples, the stored copy for uploads."""
-        return Path(s.path) if s.path else (audio_dir / f"{s.id}{Path(s.filename).suffix.lower()}").absolute()
+        return Path(s.path) if s.area == "linked" else uploads.path(s)
 
     def _public(s: Sample) -> dict:
-        folder = library.get(s.folder_id) if s.folder_id else None
+        folder = linked.folder if s.area == "linked" else None
         return {
             "id": s.id, "filename": s.filename, "duration": s.duration, "bpm": s.bpm, "key": s.key,
-            "tags": s.tags, "path": str(_audio_path(s)), "folder_id": s.folder_id,
+            "tags": s.tags, "area": s.area, "path": str(_audio_path(s)), "added": s.added,
             "subfolder": subfolder(folder.path, s.path) if folder else None,
         }
 
@@ -112,20 +118,19 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "samples": len(index), "version": __version__}
+        return {"status": "ok", "samples": len(index), "areas": {
+            "uploads": 0, "linked": 0, **index.area_counts()}, "version": __version__}
 
     @app.post("/samples", status_code=201)
     def add_sample(file: UploadFile = File(...), tags: str = Query("", description="comma-separated")):
+        """Copy a file into My Uploads."""
         tmp, a = _analyse_upload(file)
-        sample = index.add(file.filename, a.duration, a.bpm, a.key, a.vector,
-                           tags=tags.split(","))
-        shutil.move(tmp, audio_dir / f"{sample.id}{tmp.suffix}")
-        return _public(sample)
+        return _public(uploads.add(tmp, file.filename, a, tags.split(",")))
 
     @app.get("/samples")
     def list_samples(bpm_min: float | None = None, bpm_max: float | None = None,
-                     key: str | None = None, tag: str | None = None):
-        return [_public(s) for s in index.filter(bpm_min, bpm_max, key, tag)]
+                     key: str | None = None, tag: str | None = None, area: Area | None = None):
+        return [_public(s) for s in index.filter(bpm_min, bpm_max, key, tag, area)]
 
     @app.get("/samples/{sample_id}")
     def get_sample(sample_id: str):
@@ -141,6 +146,8 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         s = index.set_tags(sample_id, update.tags)
         if s is None:
             raise HTTPException(404, "sample not found")
+        if s.area == "linked":
+            linked.tag_memory.remember({s.path: s.tags})
         return _public(s)
 
     @app.get("/tags")
@@ -165,12 +172,17 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     @app.delete("/samples/{sample_id}", status_code=204)
     def delete_sample(sample_id: str):
-        """Remove a sample. Only uploaded copies are deleted from disk, never files in library folders."""
+        """Delete an upload and its file, or drop a linked sample from the index (its file is never touched)."""
         s = index.get(sample_id)
-        if s is None or not index.remove(sample_id):
+        if s is None:
             raise HTTPException(404, "sample not found")
-        if s.path is None:
-            _audio_path(s).unlink(missing_ok=True)
+        if s.area == "linked":
+            index.remove(sample_id)
+        else:
+            try:
+                uploads.delete(s)
+            except FileInUse as exc:
+                raise HTTPException(423, str(exc)) from exc
         return Response(status_code=204)
 
     @app.get("/samples/{sample_id}/similar")
@@ -190,44 +202,46 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         return {"query": {"bpm": a.bpm, "key": a.key, "duration": a.duration},
                 "results": _hits(index.nearest(a.vector, k))}
 
-    # ---------- library folders ----------
+    # ---------- linked folder ----------
 
-    def _folder(folder_id: str) -> dict | None:
-        return next((f for f in library.describe() if f["id"] == folder_id), None)
+    @app.get("/linked-folder")
+    def get_linked_folder():
+        """The linked folder, or null."""
+        return linked.describe()
 
-    @app.post("/folders", status_code=201)
-    def add_folder(body: FolderAdd):
-        """Add a folder and start scanning it, with all its subfolders, in the background."""
+    @app.put("/linked-folder")
+    def link_folder(body: LinkFolder):
+        """Link a folder and scan it, with all its subfolders, in the background.
+
+        One folder is linked at a time. If there is one already this answers 409, unless `replace` is true.
+        Replacing drops the old folder's samples from the index; its files are not touched.
+        """
         try:
-            folder = library.add(body.path)
-        except FolderConflict as exc:
-            raise HTTPException(409, str(exc)) from exc
+            linked.link(body.path, replace_current=body.replace)
+        except AlreadyLinked as exc:
+            raise HTTPException(409, {"message": str(exc), "current": linked.describe()}) from exc
         except FolderError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return _folder(folder.id)
+        return linked.describe()
 
-    @app.get("/folders")
-    def list_folders():
-        return library.describe()
+    @app.delete("/linked-folder", status_code=204)
+    def unlink_folder():
+        """Drop the linked folder and its samples from the index. The files stay on disk."""
+        if not linked.unlink():
+            raise HTTPException(404, "no folder is linked")
+        return Response(status_code=204)
 
-    @app.get("/folders/scan-status")
+    @app.post("/linked-folder/rescan", status_code=202)
+    def rescan_folder():
+        """Pick up new, changed and deleted files."""
+        if not linked.rescan():
+            raise HTTPException(404, "no folder is linked")
+        return linked.describe()
+
+    @app.get("/linked-folder/scan-status")
     def scan_status():
         """Progress of the running scan, or the result of the last one. A scan is complete at done + failed = found."""
-        return library.status()
-
-    @app.post("/folders/{folder_id}/rescan", status_code=202)
-    def rescan_folder(folder_id: str):
-        """Pick up new, changed and deleted files."""
-        if library.rescan(folder_id) is None:
-            raise HTTPException(404, "folder not found")
-        return _folder(folder_id)
-
-    @app.delete("/folders/{folder_id}", status_code=204)
-    def remove_folder(folder_id: str):
-        """Remove a folder and its samples from the index. The files stay on disk."""
-        if not library.remove(folder_id):
-            raise HTTPException(404, "folder not found")
-        return Response(status_code=204)
+        return linked.status()
 
     return app
 

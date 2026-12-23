@@ -1,7 +1,9 @@
-"""Library folders: index the user's own sample folders in place, without copying any audio.
+"""The Linked Folder: index one of the user's own folders in place, without copying any audio.
+
+Nothing here ever writes to the linked folder or to the uploads.
 
 Scans run one after another on a background thread, which hands the audio analysis to a
-pool of worker processes. Only the scan thread adds folder samples to the index.
+pool of worker processes. Only the scan thread adds linked samples to the index.
 """
 
 from __future__ import annotations
@@ -41,11 +43,11 @@ SAVE_SECONDS = 10.0  # how often a running scan writes the index to disk
 
 
 class FolderError(ValueError):
-    """The path cannot be used as a library folder."""
+    """The path cannot be linked."""
 
 
-class FolderConflict(FolderError):
-    """The folder is already in the library."""
+class AlreadyLinked(FolderError):
+    """Another folder is linked, and the caller did not ask to replace it."""
 
 
 @dataclass
@@ -64,7 +66,7 @@ def is_inside(path: str, folder: str) -> bool:
 
 
 def subfolder(root: str, path: str) -> str:
-    """Where a file lives, starting at the library folder's own name: "Packs/Drums/Kicks"."""
+    """Where a file lives, starting at the linked folder's own name: "Packs/Drums/Kicks"."""
     # Plain slicing: every sample path starts with its root, and this runs for each listed sample.
     root = root.rstrip(os.sep)
     rest = os.path.dirname(path)[len(root):].strip(os.sep)
@@ -95,27 +97,68 @@ def make_pool(workers: int):
     return ProcessPoolExecutor(workers, mp_context=get_context("spawn"), initializer=init_worker)
 
 
-class Library:
-    def __init__(self, data: Path, index: MemoryIndex, exclude: Path):
-        self._file = data / "folders.json"
+class TagMemory:
+    """Tags the user edited on linked files, by path, so they survive unlinking and linking again."""
+
+    def __init__(self, file: Path):
+        self._file = file
+        self._lock = threading.Lock()
+        self._tags: dict[str, list[str]] = {}
+        if file.exists():
+            self._tags = json.loads(file.read_text(encoding="utf-8"))
+
+    def get(self, path: str) -> list[str] | None:
+        return self._tags.get(path_key(path))
+
+    def remember(self, tags_by_path: dict[str, list[str]]) -> None:
+        with self._lock:
+            self._tags.update({path_key(p): list(t) for p, t in tags_by_path.items()})
+            write_atomic(self._file, json.dumps(self._tags).encode())
+
+
+class LinkedFolder:
+    def __init__(self, data: Path, index: MemoryIndex, uploads: Path):
+        self._file = data / "linked_folder.json"
         self._index = index
-        self._exclude = os.path.abspath(exclude)  # where uploads are stored
+        self._uploads = os.path.abspath(uploads)
         self._workers = worker_count()
+        self.tag_memory = TagMemory(data / "linked_tags.json")
         self._lock = threading.RLock()  # guards everything below
-        self._folders: dict[str, Folder] = {}
-        self._queue: deque[str] = deque()
-        self._scanning: str | None = None  # id of the folder being scanned
+        self._folder: Folder | None = None
+        self._requested = False  # a scan is waiting to start
         self._thread: threading.Thread | None = None
         self._stop = False
         self._status = self._new_status()
         if self._file.exists():
-            for d in json.loads(self._file.read_text(encoding="utf-8")):
-                self._folders[d["id"]] = Folder(**d)
+            saved = json.loads(self._file.read_text(encoding="utf-8"))
+            self._folder = Folder(**saved) if saved else None
+        # Left over if the app stopped halfway through replacing the folder.
+        current = self._folder.id if self._folder else None
+        self._forget(lambda s: s.folder_id != current)
 
-    # ---------- folders ----------
+    # ---------- the folder ----------
 
-    def add(self, raw_path: str) -> Folder:
-        """Add a folder and start scanning it."""
+    @property
+    def folder(self) -> Folder | None:
+        return self._folder
+
+    def link(self, raw_path: str, replace_current: bool = False) -> Folder:
+        """Link a folder and start scanning it. Only one folder is linked at a time."""
+        path = self._check(raw_path)
+        with self._lock:
+            old = self._folder
+            if old and path_key(old.path) == path_key(path):
+                raise FolderError("this folder is already linked; use Rescan to pick up changes")
+            if old and not replace_current:
+                raise AlreadyLinked(f"{old.path} is linked already")
+            folder = Folder(new_id(), path)
+            self._folder = folder
+            self._save()
+            self._forget(lambda s: s.folder_id != folder.id)
+            self._request_scan()
+        return folder
+
+    def _check(self, raw_path: str) -> str:
         text = raw_path.strip().strip('"').strip()  # Windows "Copy as path" adds quotes
         path = os.path.expanduser(text)
         if not os.path.isabs(path):
@@ -123,66 +166,51 @@ class Library:
         path = os.path.abspath(path)
         if not os.path.isdir(path):
             raise FolderError(f"folder not found: {path}")
-        if path_key(path) == path_key(self._exclude):
-            raise FolderError("this is where StemSearch stores uploads, which are already in your library")
-        with self._lock:
-            for f in self._folders.values():
-                if path_key(f.path) == path_key(path):
-                    raise FolderConflict("this folder is already in your library")
-                if is_inside(path, f.path):
-                    raise FolderConflict(f"already covered by {f.path}")
-            folder = Folder(new_id(), path)
-            for inner in [f for f in self._folders.values() if is_inside(f.path, path)]:
-                self._absorb(inner, folder)
-            self._folders[folder.id] = folder
-            self._save()
-            self._enqueue(folder.id)
-        return folder
+        real, uploads = os.path.realpath(path), os.path.realpath(self._uploads)
+        if path_key(real) == path_key(uploads) or is_inside(real, uploads) or is_inside(uploads, real):
+            raise FolderError("this folder overlaps with StemSearch's own uploads folder; choose another one")
+        return path
 
-    def _absorb(self, inner: Folder, outer: Folder) -> None:
-        """Move the samples of a folder into a newly added parent, keeping ids and edited tags."""
-        extra = auto_tags(subfolder(outer.path, inner.path))
-        self._index.update_many([
-            replace(s, folder_id=outer.id, tags=normalize_tags([*extra, *s.tags]))
-            for s in self._index.filter() if s.folder_id == inner.id
-        ])
-        del self._folders[inner.id]
-
-    def remove(self, folder_id: str) -> bool:
-        """Forget a folder and its samples. The files on disk are not touched."""
+    def unlink(self) -> bool:
+        """Forget the folder and its samples. The files on disk are not touched."""
         with self._lock:
-            if self._folders.pop(folder_id, None) is None:
+            if self._folder is None:
                 return False
+            self._folder = None
+            self._requested = False
             self._save()
-            self._index.remove_many([s.id for s in self._index.filter() if s.folder_id == folder_id])
+            self._forget(lambda s: True)
+            if self._thread is None:
+                self._status = self._new_status()
         return True
 
-    def rescan(self, folder_id: str) -> Folder | None:
-        with self._lock:
-            folder = self._folders.get(folder_id)
-            if folder:
-                self._enqueue(folder_id)
-        return folder
+    def _forget(self, which) -> None:
+        self._index.remove_many([s.id for s in self._index.filter(area="linked") if which(s)])
 
-    def get(self, folder_id: str) -> Folder | None:
-        return self._folders.get(folder_id)
-
-    def describe(self) -> list[dict]:
-        counts = self._index.folder_counts()
+    def rescan(self) -> bool:
         with self._lock:
-            folders = list(self._folders.values())
-            busy = {self._scanning, *self._queue}
-        return [{**asdict(f), "samples": counts[f.id], "scanning": f.id in busy,
-                 "available": os.path.isdir(f.path)} for f in folders]
+            if self._folder is None:
+                return False
+            self._request_scan()
+        return True
+
+    def describe(self) -> dict | None:
+        with self._lock:
+            folder, scanning = self._folder, self._thread is not None
+        if folder is None:
+            return None
+        samples = self._index.filter(area="linked")
+        return {**asdict(folder), "samples": len(samples), "bytes": sum(s.size or 0 for s in samples),
+                "scanning": scanning, "available": os.path.isdir(folder.path)}
 
     def _save(self) -> None:
-        write_atomic(self._file, json.dumps([asdict(f) for f in self._folders.values()]).encode())
+        write_atomic(self._file, json.dumps(asdict(self._folder) if self._folder else None).encode())
 
     # ---------- scanning ----------
 
     @staticmethod
     def _new_status() -> dict:
-        return {"scanning": False, "folder_id": None, "current_file": None,
+        return {"scanning": False, "current_file": None,
                 "found": 0, "done": 0, "skipped": 0, "failed": 0, "removed": 0, "errors": []}
 
     def status(self) -> dict:
@@ -197,9 +225,8 @@ class Library:
         if thread:
             thread.join(timeout=30)
 
-    def _enqueue(self, folder_id: str) -> None:
-        if folder_id not in self._queue:
-            self._queue.append(folder_id)
+    def _request_scan(self) -> None:
+        self._requested = True
         if self._thread is None:
             self._status = {**self._new_status(), "scanning": True}
             self._thread = threading.Thread(target=self._run, name="stemsearch-scan", daemon=True)
@@ -208,18 +235,17 @@ class Library:
     def _run(self) -> None:
         while True:
             with self._lock:
-                if self._stop or not self._queue:
-                    self._scanning = self._thread = None
-                    self._status.update(scanning=False, folder_id=None, current_file=None)
+                folder = self._folder
+                if self._stop or not self._requested or folder is None:
+                    self._thread = None
+                    self._status = self._new_status() if folder is None else {
+                        **self._status, "scanning": False, "current_file": None}
                     return
-                folder = self._folders.get(self._queue.popleft())
-                if folder is None:
-                    continue
-                self._scanning = folder.id
-                self._status["folder_id"] = folder.id
+                self._requested = False
+                self._status = {**self._new_status(), "scanning": True}
             try:
                 self._scan(folder)
-            except Exception as exc:  # one bad folder must not stop the queue
+            except Exception as exc:
                 self._error(folder.path, exc)
 
     def _count(self, **amounts: int) -> None:
@@ -233,12 +259,12 @@ class Library:
                 self._status["errors"].append({"path": path, "error": str(exc) or type(exc).__name__})
 
     def _cancelled(self, folder: Folder) -> bool:
-        return self._stop or folder.id not in self._folders
+        return self._stop or self._folder is not folder
 
     def _scan(self, folder: Folder) -> None:
         if not os.path.isdir(folder.path):  # e.g. an unplugged drive: keep its samples
             raise FileNotFoundError("folder not found")
-        known = {path_key(s.path): s for s in self._index.filter() if s.path}
+        known = {path_key(s.path): s for s in self._index.filter(area="linked")}
         seen: set[str] = set()
         unreadable: list[str] = []
         todo: list[tuple[str, os.stat_result]] = []
@@ -251,7 +277,7 @@ class Library:
             if self._cancelled(folder):
                 return
             subdirs[:] = sorted(d for d in subdirs
-                                if path_key(os.path.join(directory, d)) != path_key(self._exclude))
+                                if path_key(os.path.join(directory, d)) != path_key(self._uploads))
             for name in sorted(names):
                 # "._kick.wav" files are macOS metadata, not audio
                 if os.path.splitext(name)[1].lower() not in MEDIA_TYPES or name.startswith("._"):
@@ -271,7 +297,7 @@ class Library:
                 else:
                     todo.append((path, st))
 
-        gone = [s.id for key, s in known.items() if s.folder_id == folder.id and key not in seen
+        gone = [s.id for key, s in known.items() if key not in seen
                 and not any(is_inside(s.path, d) for d in unreadable)]
         with self._lock:
             if self._cancelled(folder):
@@ -286,8 +312,8 @@ class Library:
         published = saved = time.monotonic()
 
         def publish() -> None:
-            with self._lock:  # so a folder removed meanwhile does not get its samples back
-                if folder.id not in self._folders:
+            with self._lock:  # so a folder unlinked meanwhile does not get its samples back
+                if self._folder is not folder:
                     return
                 items = []
                 for sample, vector in ready:
@@ -304,7 +330,9 @@ class Library:
                     self._error(path, result)
                 else:
                     old, st = known.get(path_key(path)), stats[path]
-                    tags = old.tags if old else auto_tags(subfolder(folder.path, path))
+                    remembered = self.tag_memory.get(path)
+                    tags = (old.tags if old else remembered if remembered is not None
+                            else auto_tags(subfolder(folder.path, path)))
                     ready.append((Sample(
                         old.id if old else new_id(), os.path.basename(path), result.duration, result.bpm,
                         result.key, tags, path, folder.id, st.st_size, st.st_mtime_ns), result.vector))

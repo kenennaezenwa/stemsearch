@@ -38,11 +38,17 @@ class Sample:
     bpm: float | None
     key: str | None
     tags: list[str]
-    # Set only for files indexed in place from a library folder (uploads leave them empty).
+    # Set only for files indexed in place from the linked folder (uploads leave them empty).
     path: str | None = None
     folder_id: str | None = None
     size: int | None = None
     mtime_ns: int | None = None
+    # Set only for uploads: when the file was added (ISO 8601, UTC).
+    added: str | None = None
+
+    @property
+    def area(self) -> str:
+        return "linked" if self.folder_id else "uploads"
 
 
 def new_id() -> str:
@@ -110,14 +116,6 @@ class MemoryIndex:
             if save:
                 self._save()
 
-    def update_many(self, updated: list[Sample]) -> None:
-        """Replace the details of existing samples, keeping their fingerprints."""
-        by_id = {s.id: s for s in updated}
-        with self._lock:
-            samples, vectors = self._data
-            self._data = ([by_id.get(s.id, s) for s in samples], vectors)
-            self._save()
-
     def remove(self, sample_id: str) -> bool:
         """Delete a sample and its fingerprint. Returns False if the id is unknown."""
         return self.remove_many([sample_id]) == 1
@@ -138,9 +136,9 @@ class MemoryIndex:
         with self._lock:
             self._save()
 
-    def folder_counts(self) -> Counter:
-        """How many samples each library folder has, by folder id."""
-        return Counter(s.folder_id for s in self._samples if s.folder_id)
+    def area_counts(self) -> Counter:
+        """How many samples are in each area: "uploads" and "linked"."""
+        return Counter(s.area for s in self._samples)
 
     def set_tags(self, sample_id: str, tags) -> Sample | None:
         """Replace a sample's tags (normalised). Returns None if the id is unknown."""
@@ -166,8 +164,8 @@ class MemoryIndex:
                 return vectors[i]
         return None
 
-    def filter(self, bpm_min=None, bpm_max=None, key=None, tag=None) -> list[Sample]:
-        return [s for s in self._samples if self._matches(s, bpm_min, bpm_max, key, tag)]
+    def filter(self, bpm_min=None, bpm_max=None, key=None, tag=None, area=None) -> list[Sample]:
+        return [s for s in self._samples if self._matches(s, bpm_min, bpm_max, key, tag, area)]
 
     def nearest(self, query: np.ndarray, k: int = 10, exclude: str | None = None, **filters):
         samples, vectors = self._data
@@ -186,7 +184,9 @@ class MemoryIndex:
         return results
 
     @staticmethod
-    def _matches(s: Sample, bpm_min=None, bpm_max=None, key=None, tag=None) -> bool:
+    def _matches(s: Sample, bpm_min=None, bpm_max=None, key=None, tag=None, area=None) -> bool:
+        if area is not None and s.area != area:
+            return False
         if bpm_min is not None and (s.bpm is None or s.bpm < bpm_min):
             return False
         if bpm_max is not None and (s.bpm is None or s.bpm > bpm_max):

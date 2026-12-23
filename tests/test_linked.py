@@ -8,16 +8,16 @@ import soundfile as sf
 from fastapi.testclient import TestClient
 
 from conftest import SR, drum_loop, pad_chords, wav_bytes
-from stemsearch import library, worker
+from stemsearch import linked, worker
 from stemsearch.api import create_app
-from stemsearch.library import auto_tags, subfolder
+from stemsearch.linked import auto_tags, subfolder
 from stemsearch.reveal import reveal_command
 
 
 @pytest.fixture
 def threads(monkeypatch):
     """Analyse in threads: starting real worker processes in every test would be slow."""
-    monkeypatch.setattr(library, "make_pool", ThreadPoolExecutor)
+    monkeypatch.setattr(linked, "make_pool", ThreadPoolExecutor)
 
 
 @pytest.fixture
@@ -47,21 +47,21 @@ def packs(tmp_path):
 
 def finish(client):
     for _ in range(600):
-        status = client.get("/folders/scan-status").json()
+        status = client.get("/linked-folder/scan-status").json()
         if not status["scanning"]:
             return status
         time.sleep(0.05)
     raise AssertionError(f"scan did not finish: {status}")
 
 
-def add(client, path):
-    r = client.post("/folders", json={"path": str(path)})
-    assert r.status_code == 201, r.text
-    return r.json(), finish(client)
+def link(client, path, replace=False):
+    r = client.put("/linked-folder", json={"path": str(path), "replace": replace})
+    assert r.status_code == 200, r.text
+    return finish(client)
 
 
-def rescan(client, folder):
-    assert client.post(f"/folders/{folder['id']}/rescan").status_code == 202
+def rescan(client):
+    assert client.post("/linked-folder/rescan").status_code == 202
     return finish(client)
 
 
@@ -76,7 +76,7 @@ def progress(status):
 # --- scanning -----------------------------------------------------------------
 
 def test_scan_is_recursive_and_indexes_in_place(client, packs, tmp_path):
-    folder, status = add(client, packs)
+    status = link(client, packs)
     assert progress(status) == {"found": 5, "done": 5, "skipped": 0, "failed": 0, "removed": 0}
     assert status["current_file"] is None and status["errors"] == []
     samples = by_name(client)
@@ -84,13 +84,14 @@ def test_scan_is_recursive_and_indexes_in_place(client, packs, tmp_path):
     assert samples["kick.wav"]["path"] == str(packs / "Drums" / "Kicks" / "kick.wav")
     assert samples["kick.wav"]["subfolder"] == "Packs/Drums/Kicks"
     assert samples["top.wav"]["subfolder"] == "Packs"
-    assert list((tmp_path / "data" / "audio").iterdir()) == []  # nothing was copied
-    assert client.get("/folders").json() == [
-        {"id": folder["id"], "path": str(packs), "samples": 5, "scanning": False, "available": True}]
+    assert list((tmp_path / "data" / "uploads").iterdir()) == []  # nothing was copied
+    folder = client.get("/linked-folder").json()
+    assert folder["path"] == str(packs) and folder["samples"] == 5 and folder["available"]
+    assert {s["area"] for s in samples.values()} == {"linked"}
 
 
 def test_folder_names_become_tags(client, packs):
-    add(client, packs)
+    link(client, packs)
     samples = by_name(client)
     assert samples["kick.wav"]["tags"] == ["drums", "kicks"]
     assert samples["sub.FLAC"]["tags"] == ["drums", "kicks", "deep"]  # "Samples" is ignored
@@ -117,7 +118,7 @@ def test_subfolder_of_a_drive_root():
 def test_real_process_pool(tmp_path, packs, monkeypatch):
     monkeypatch.setenv("STEMSEARCH_WORKERS", "2")
     client = TestClient(create_app(str(tmp_path / "data")))
-    _, status = add(client, packs)
+    status = link(client, packs)
     assert progress(status) == {"found": 5, "done": 5, "skipped": 0, "failed": 0, "removed": 0}
     assert client.get(f"/samples/{by_name(client)['kick.wav']['id']}/similar").status_code == 200
 
@@ -134,18 +135,18 @@ def crash_on_bad_files(path):
 
 def test_file_that_crashes_a_worker_only_fails_itself(tmp_path, monkeypatch):
     monkeypatch.setenv("STEMSEARCH_WORKERS", "2")
-    monkeypatch.setattr(library, "analyse_file", crash_on_bad_files)
+    monkeypatch.setattr(linked, "analyse_file", crash_on_bad_files)
     client = TestClient(create_app(str(tmp_path / "data")))
     for name in ("a", "bad", "c", "d", "e", "f"):
         write(tmp_path / "Packs" / f"{name}.wav")
-    _, status = add(client, tmp_path / "Packs")
+    status = link(client, tmp_path / "Packs")
     assert (status["done"], status["failed"]) == (5, 1)
     assert status["errors"][0]["path"].endswith("bad.wav")
 
 
 def test_unreadable_audio_is_reported_and_the_rest_is_indexed(client, packs):
     (packs / "broken.wav").write_bytes(b"this is not audio")
-    _, status = add(client, packs)
+    status = link(client, packs)
     assert (status["found"], status["done"], status["failed"]) == (6, 5, 1)
     assert status["errors"][0]["path"] == str(packs / "broken.wav")
 
@@ -154,12 +155,12 @@ def test_api_responds_and_reports_progress_during_a_scan(client, packs, monkeypa
     import threading
 
     release = threading.Event()
-    monkeypatch.setattr(library, "analyse_file", lambda p: release.wait(20) and worker.analyse_file(p))
-    r = client.post("/folders", json={"path": str(packs)})
+    monkeypatch.setattr(linked, "analyse_file", lambda p: release.wait(20) and worker.analyse_file(p))
+    r = client.put("/linked-folder", json={"path": str(packs)})
     try:
-        assert r.status_code == 201 and r.json()["scanning"] is True
+        assert r.status_code == 200 and r.json()["scanning"] is True
         for _ in range(100):
-            status = client.get("/folders/scan-status").json()
+            status = client.get("/linked-folder/scan-status").json()
             if status["current_file"]:
                 break
             time.sleep(0.05)
@@ -175,52 +176,52 @@ def test_folder_removed_during_a_scan_leaves_nothing_behind(client, packs, monke
     import threading
 
     release = threading.Event()
-    monkeypatch.setattr(library, "analyse_file", lambda p: release.wait(20) and worker.analyse_file(p))
-    folder = client.post("/folders", json={"path": str(packs)}).json()
+    monkeypatch.setattr(linked, "analyse_file", lambda p: release.wait(20) and worker.analyse_file(p))
+    client.put("/linked-folder", json={"path": str(packs)})
     try:
-        assert client.delete(f"/folders/{folder['id']}").status_code == 204
+        assert client.delete("/linked-folder").status_code == 204
     finally:
         release.set()
     finish(client)
-    assert client.get("/samples").json() == [] and client.get("/folders").json() == []
+    assert client.get("/samples").json() == [] and client.get("/linked-folder").json() is None
 
 
 # --- rescan -------------------------------------------------------------------
 
 def test_rescan_skips_unchanged_files(client, packs, monkeypatch):
-    folder, _ = add(client, packs)
+    link(client, packs)
     before = by_name(client)
-    monkeypatch.setattr(library, "analyse_file", lambda p: pytest.fail("analysed again"))
-    assert progress(rescan(client, folder)) == {"found": 5, "done": 5, "skipped": 5, "failed": 0, "removed": 0}
+    monkeypatch.setattr(linked, "analyse_file", lambda p: pytest.fail("analysed again"))
+    assert progress(rescan(client)) == {"found": 5, "done": 5, "skipped": 5, "failed": 0, "removed": 0}
     assert by_name(client) == before
 
 
 def test_unchanged_files_are_skipped_after_a_restart(client, packs, tmp_path):
-    folder, _ = add(client, packs)
+    link(client, packs)
     before = by_name(client)
     restarted = TestClient(create_app(str(tmp_path / "data")))
-    assert restarted.get("/folders").json() == client.get("/folders").json()
-    assert rescan(restarted, folder)["skipped"] == 5
+    assert restarted.get("/linked-folder").json() == client.get("/linked-folder").json()
+    assert rescan(restarted)["skipped"] == 5
     assert by_name(restarted) == before
 
 
 def test_rescan_picks_up_new_and_deleted_files(client, packs):
-    folder, _ = add(client, packs)
+    link(client, packs)
     write(packs / "Drums" / "Snares" / "snare.wav")
     (packs / "Pads" / "pad.ogg").unlink()
     shutil.rmtree(packs / "Drums" / "Kicks" / "Deep")
-    assert progress(rescan(client, folder)) == {"found": 4, "done": 4, "skipped": 3, "failed": 0, "removed": 2}
+    assert progress(rescan(client)) == {"found": 4, "done": 4, "skipped": 3, "failed": 0, "removed": 2}
     samples = by_name(client)
     assert set(samples) == {"top.wav", "kick.wav", "loop.aif", "snare.wav"}
     assert samples["snare.wav"]["tags"] == ["drums", "snares"]
 
 
 def test_rescan_updates_changed_files_but_keeps_id_and_edited_tags(client, packs):
-    folder, _ = add(client, packs)
+    link(client, packs)
     old = by_name(client)["kick.wav"]
     client.patch(f"/samples/{old['id']}", json={"tags": ["mine"]})
     write(packs / "Drums" / "Kicks" / "kick.wav", drum_loop(120, seconds=2))
-    status = rescan(client, folder)
+    status = rescan(client)
     assert (status["done"], status["skipped"]) == (5, 4)
     new = by_name(client)["kick.wav"]
     assert (new["id"], new["tags"]) == (old["id"], ["mine"])
@@ -229,72 +230,116 @@ def test_rescan_updates_changed_files_but_keeps_id_and_edited_tags(client, packs
 
 def test_missing_folder_keeps_its_samples(client, packs, tmp_path):
     """For example, an external drive that is not plugged in."""
-    folder, _ = add(client, packs)
+    link(client, packs)
     packs.rename(tmp_path / "unplugged")
-    status = rescan(client, folder)
+    status = rescan(client)
     assert status["errors"][0]["path"] == str(packs)
     assert len(by_name(client)) == 5
-    assert client.get("/folders").json()[0]["available"] is False
+    assert client.get("/linked-folder").json()["available"] is False
 
 
-# --- adding and removing folders ------------------------------------------------
+# --- one linked folder, separate from the uploads ----------------------------------
 
-def test_removing_a_folder_removes_only_its_samples_and_no_files(client, packs, tmp_path):
-    write(tmp_path / "Other" / "keep.wav")
-    folder, _ = add(client, packs)
-    other, _ = add(client, tmp_path / "Other")
-    client.post("/samples", files={"file": ("upload.wav", wav_bytes(drum_loop(120)), "audio/wav")})
-    files = sorted(packs.rglob("*"))
-    assert client.delete(f"/folders/{folder['id']}").status_code == 204
-    assert set(by_name(client)) == {"keep.wav", "upload.wav"}
-    assert [f["id"] for f in client.get("/folders").json()] == [other["id"]]
-    assert sorted(packs.rglob("*")) == files
+def upload(client, name="upload.wav", tags=""):
+    r = client.post("/samples", params={"tags": tags}, files={"file": (name, wav_bytes(drum_loop(120)), "audio/wav")})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def files_under(root):
+    return {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_only_one_folder_is_linked_and_replacing_needs_confirmation(client, packs, tmp_path):
+    write(tmp_path / "Other" / "other.wav")
+    link(client, packs)
+    r = client.put("/linked-folder", json={"path": str(tmp_path / "Other")})
+    assert r.status_code == 409 and r.json()["detail"]["current"]["path"] == str(packs)
+    assert len(by_name(client)) == 5  # nothing changed yet
+    link(client, tmp_path / "Other", replace=True)
+    assert set(by_name(client)) == {"other.wav"}
+    assert client.get("/linked-folder").json()["path"] == str(tmp_path / "Other")
+
+
+def test_uploads_survive_rescan_replace_and_unlink(client, packs, tmp_path):
+    write(tmp_path / "Other" / "other.wav")
+    up = upload(client, "kick.wav", tags="mine")
+    uploaded, disk = files_under(tmp_path / "data" / "uploads"), files_under(packs)
+
+    def intact():
+        assert client.get(f"/samples/{up['id']}").json() == up
+        assert client.get(f"/samples/{up['id']}/audio").status_code == 200
+        assert files_under(tmp_path / "data" / "uploads") == uploaded
+        assert files_under(packs) == disk  # and linked files are never touched
+
+    link(client, packs)
+    intact()
+    rescan(client)
+    intact()
+    link(client, tmp_path / "Other", replace=True)
+    intact()
+    assert client.delete("/linked-folder").status_code == 204
+    intact()
+    assert client.get("/linked-folder").json() is None
+    assert [s["id"] for s in client.get("/samples").json()] == [up["id"]]
     restarted = TestClient(create_app(str(tmp_path / "data")))
-    assert set(by_name(restarted)) == {"keep.wav", "upload.wav"}
+    assert [s["id"] for s in restarted.get("/samples").json()] == [up["id"]]
 
 
-def test_deleting_a_folder_sample_never_deletes_the_file(client, packs):
-    add(client, packs)
+def test_samples_can_be_listed_by_area(client, packs):
+    link(client, packs)
+    upload(client)
+    assert [s["filename"] for s in client.get("/samples", params={"area": "uploads"}).json()] == ["upload.wav"]
+    assert len(client.get("/samples", params={"area": "linked"}).json()) == 5
+    assert client.get("/samples", params={"area": "nope"}).status_code == 422
+    assert client.get("/health").json()["areas"] == {"uploads": 1, "linked": 5}
+
+
+def test_edited_tags_come_back_when_the_folder_is_linked_again(client, packs, tmp_path):
+    write(tmp_path / "Other" / "other.wav")
+    link(client, packs)
+    samples = by_name(client)
+    client.patch(f"/samples/{samples['kick.wav']['id']}", json={"tags": ["mine", "best"]})
+    client.patch(f"/samples/{samples['loop.aif']['id']}", json={"tags": []})  # clearing counts as an edit
+    link(client, tmp_path / "Other", replace=True)
+    restarted = TestClient(create_app(str(tmp_path / "data")))
+    link(restarted, packs, replace=True)
+    samples = by_name(restarted)
+    assert samples["kick.wav"]["tags"] == ["mine", "best"]
+    assert samples["loop.aif"]["tags"] == []
+    assert samples["sub.FLAC"]["tags"] == ["drums", "kicks", "deep"]
+
+
+def test_deleting_a_linked_sample_never_deletes_the_file(client, packs):
+    link(client, packs)
     s = by_name(client)["kick.wav"]
     assert client.delete(f"/samples/{s['id']}").status_code == 204
     assert os.path.isfile(s["path"]) and "kick.wav" not in by_name(client)
 
 
-def test_bad_folder_paths_are_rejected(client, packs):
-    for path in ("Packs", str(packs / "nope"), str(packs / "top.wav"), "  "):
-        assert client.post("/folders", json={"path": path}).status_code == 400
-    assert client.post("/folders", json={}).status_code == 422
-    assert client.get("/folders").json() == []
+def test_bad_folder_paths_are_rejected(client, packs, tmp_path):
+    uploads = tmp_path / "data" / "uploads"
+    for path in ("Packs", packs / "nope", packs / "top.wav", "  ", uploads, uploads.parent):
+        assert client.put("/linked-folder", json={"path": str(path)}).status_code == 400, path
+    assert client.put("/linked-folder", json={}).status_code == 422
+    assert client.get("/linked-folder").json() is None
 
 
-def test_quoted_path_works_and_overlapping_folders_are_rejected(client, packs):
-    add(client, f'"{packs}"')  # Windows "Copy as path" adds quotes
-    assert client.post("/folders", json={"path": str(packs)}).status_code == 409
-    assert client.post("/folders", json={"path": str(packs / "Drums")}).status_code == 409
+def test_quoted_path_works_and_linking_the_same_folder_twice_is_rejected(client, packs):
+    link(client, f'"{packs}"')  # Windows "Copy as path" adds quotes
+    assert client.put("/linked-folder", json={"path": str(packs), "replace": True}).status_code == 400
+    assert len(by_name(client)) == 5
 
 
-def test_adding_a_parent_folder_merges_the_inner_one(client, packs):
-    add(client, packs / "Drums" / "Kicks")
-    kick = by_name(client)["kick.wav"]
-    assert kick["tags"] == ["kicks"]
-    client.patch(f"/samples/{kick['id']}", json={"tags": ["mine"]})
-    outer, status = add(client, packs)
-    assert (status["found"], status["skipped"]) == (5, 2)
-    merged = by_name(client)["kick.wav"]
-    assert (merged["id"], merged["tags"]) == (kick["id"], ["drums", "mine"])
-    assert merged["subfolder"] == "Packs/Drums/Kicks"
-    assert [(f["id"], f["samples"]) for f in client.get("/folders").json()] == [(outer["id"], 5)]
-
-
-def test_unknown_folder_is_404(client):
-    assert client.post("/folders/nope/rescan").status_code == 404
-    assert client.delete("/folders/nope").status_code == 404
+def test_errors_when_no_folder_is_linked(client):
+    assert client.post("/linked-folder/rescan").status_code == 404
+    assert client.delete("/linked-folder").status_code == 404
 
 
 # --- audio and reveal -----------------------------------------------------------
 
 def test_audio_streams_from_the_original_path(client, packs):
-    add(client, packs)
+    link(client, packs)
     s = by_name(client)["kick.wav"]
     r = client.get(f"/samples/{s['id']}/audio")
     assert r.content == (packs / "Drums" / "Kicks" / "kick.wav").read_bytes()
@@ -308,7 +353,7 @@ def test_reveal_opens_the_file_manager(client, packs, monkeypatch):
 
     calls = []
     monkeypatch.setattr(reveal.subprocess, "Popen", calls.append)
-    add(client, packs)
+    link(client, packs)
     s = by_name(client)["kick.wav"]
     upload = client.post("/samples", files={"file": ("u.wav", wav_bytes(drum_loop(120)), "audio/wav")}).json()
     assert client.post(f"/samples/{s['id']}/reveal").status_code == 204
