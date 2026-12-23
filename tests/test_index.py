@@ -69,3 +69,23 @@ def test_tag_counts_sorted_alphabetically():
     idx.add("b.wav", 1.0, None, None, unit([0, 1, 0]), tags=["drums", "dark"])
     idx.add("c.wav", 1.0, None, None, unit([0, 0, 1]))
     assert idx.tag_counts() == [("dark", 2), ("drums", 1), ("pad", 1)]
+
+
+def test_loads_an_index_saved_before_library_folders(tmp_path):
+    np.savez(tmp_path / "index.npz", vectors=np.stack([unit([1, 0, 0])]))
+    (tmp_path / "samples.json").write_text(
+        '[{"id": "x", "filename": "a.wav", "duration": 1.0, "bpm": null, "key": null, "tags": ["old"]}]')
+    s = MemoryIndex(3, path=tmp_path).get("x")
+    assert s.tags == ["old"] and s.path is None
+
+
+def test_recovers_when_stopped_between_writing_its_two_files(tmp_path):
+    idx = MemoryIndex(3, path=tmp_path)
+    a = idx.add("a.wav", 1.0, None, None, unit([1, 0, 0]))
+    b = idx.add("b.wav", 1.0, None, None, unit([0, 1, 0]))
+    old_json = (tmp_path / "samples.json").read_text()
+    idx.remove(a.id)
+    (tmp_path / "samples.json").write_text(old_json)
+    reloaded = MemoryIndex(3, path=tmp_path)
+    assert [s.id for s in reloaded.filter()] == [b.id]
+    assert np.allclose(reloaded.vector(b.id), unit([0, 1, 0]))

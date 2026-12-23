@@ -22,16 +22,28 @@ I make music in FL Studio, and I built this because digging through thousands of
 git clone https://github.com/kenennaezenwa/stemsearch && cd stemsearch
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-uvicorn stemsearch.api:app --reload
+python -m stemsearch
 ```
+
+The server only listens on `127.0.0.1`, so nothing else on your network can reach it. (For development, `python -m stemsearch --reload` restarts on code changes.)
 
 Open http://localhost:8000 for the web page: drag in samples, filter by BPM, key and tag, play them, and click **Find similar** on any sample. The interactive API docs are at http://localhost:8000/docs.
 
-To index a whole folder of samples from the command line:
+### Index your sample folders
+
+Point StemSearch at the folders you already have. Files are indexed in place: nothing is copied, moved or changed.
 
 ```bash
-python scripts/index_folder.py ~/Music/Samples/Drums --tags drums
+curl -X POST http://localhost:8000/folders -H "Content-Type: application/json" -d '{"path": "/Users/me/Music/Packs"}'
+curl http://localhost:8000/folders/scan-status
 ```
+
+- Every subfolder is scanned for `.wav`, `.mp3`, `.flac`, `.ogg`, `.aiff` and `.aif` files, in the background and on several CPU cores.
+- Folder names become tags: a file in `Packs/Drums/Kicks` is tagged `drums` and `kicks`. Generic names such as "samples", "packs" and "audio" are ignored.
+- A rescan only analyses new and changed files (by size and modified time), and drops deleted ones. Tags you edited are kept.
+- Adding a folder that contains one you already added merges the two.
+
+To upload copies instead, for example to a server in Docker, use `python scripts/index_folder.py ~/Music/Samples/Drums --tags drums`.
 
 ## API
 
@@ -41,12 +53,18 @@ python scripts/index_folder.py ~/Music/Samples/Drums --tags drums
 | POST | `/samples?tags=drums,loop` | Upload and analyse a sample |
 | GET | `/samples?bpm_min=120&bpm_max=130&key=A minor&tag=drums` | List samples matching filters |
 | GET | `/samples/{id}` | One sample's details |
-| GET | `/samples/{id}/audio` | Stream the stored audio file (supports seeking) |
-| DELETE | `/samples/{id}` | Remove a sample and its audio file |
+| GET | `/samples/{id}/audio` | Stream the audio from its original location (supports seeking) |
+| POST | `/samples/{id}/reveal` | Open the file's folder in Explorer or Finder, with the file selected |
+| DELETE | `/samples/{id}` | Remove a sample. Deletes the stored copy of an upload, never a file in a library folder |
 | PATCH | `/samples/{id}` | Replace a sample's tags: `{"tags": ["beat", "dark"]}` |
 | GET | `/tags` | Every tag with its sample count, alphabetical |
 | GET | `/samples/{id}/similar?k=10` | Most similar samples (filters optional) |
 | POST | `/search?k=10` | Upload a clip and find the closest samples |
+| POST | `/folders` | Add a library folder and start scanning it: `{"path": "/full/path"}` |
+| GET | `/folders` | Library folders with their sample counts |
+| DELETE | `/folders/{id}` | Remove a folder and its samples from the index (files stay on disk) |
+| POST | `/folders/{id}/rescan` | Pick up new, changed and deleted files |
+| GET | `/folders/scan-status` | Scan progress: files found, done and failed, and the current file |
 
 ### Configuration
 
@@ -54,13 +72,14 @@ python scripts/index_folder.py ~/Music/Samples/Drums --tags drums
 | --- | --- | --- |
 | `STEMSEARCH_DATA` | `data` | Where the index and uploaded audio are stored |
 | `STEMSEARCH_MAX_MB` | `50` | Largest upload accepted, in MB |
+| `STEMSEARCH_WORKERS` | CPU cores − 1, at most 8 | Processes used to analyse files during a scan |
 
-Only the first 30 seconds of each upload are analysed, which keeps long files fast. The reported duration is still the file's full length.
+Only the first 30 seconds of each file are analysed, which keeps long files fast. The reported duration is still the file's full length.
 
 ## How it works
 
 ```
-upload ──► librosa analysis ──► BPM, key, 64-d fingerprint ──► index (NumPy, saved to disk)
+file ────► librosa analysis ──► BPM, key, 64-d fingerprint ──► index (NumPy, saved to disk)
                                                                    │
 query sample or clip ──► fingerprint ──► cosine similarity + filters ┘──► ranked results
 ```
@@ -81,8 +100,10 @@ pytest --cov=stemsearch
 
 ```bash
 docker build -t stemsearch .
-docker run -p 8000:8000 -v $(pwd)/data:/data stemsearch
+docker run -p 127.0.0.1:8000:8000 -v $(pwd)/data:/data stemsearch
 ```
+
+Keep the `127.0.0.1:` part: it stops other computers on your network from reaching the server. To use library folders in Docker, mount them too (`-v ~/Music/Packs:/packs:ro`) and add `/packs`. "Show in folder" does not work from inside a container.
 
 ## Roadmap
 

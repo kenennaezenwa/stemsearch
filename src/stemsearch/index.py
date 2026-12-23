@@ -7,8 +7,11 @@ with the same interface is on the roadmap.
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import threading
+import time
 import uuid
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -35,6 +38,29 @@ class Sample:
     bpm: float | None
     key: str | None
     tags: list[str]
+    # Set only for files indexed in place from a library folder (uploads leave them empty).
+    path: str | None = None
+    folder_id: str | None = None
+    size: int | None = None
+    mtime_ns: int | None = None
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """Write to a temporary file and swap it in, so a crash never leaves half a file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    for attempt in range(10):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:  # Windows: a virus scanner may briefly hold the file open
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
 
 
 class MemoryIndex:
@@ -42,34 +68,79 @@ class MemoryIndex:
         self.dim = dim
         self.path = path
         self._lock = threading.Lock()
-        self._samples: list[Sample] = []
-        self._vectors = np.empty((0, dim), dtype=np.float32)
+        # Samples and their fingerprints, row for row. Writers build a new pair and swap it in,
+        # so readers always see a matching pair without locking, even while a scan is running.
+        self._data: tuple[list[Sample], np.ndarray] = ([], np.empty((0, dim), dtype=np.float32))
         if path and (path / "index.npz").exists():
             self._load()
+
+    @property
+    def _samples(self) -> list[Sample]:
+        return self._data[0]
 
     def __len__(self) -> int:
         return len(self._samples)
 
     def add(self, filename: str, duration: float, bpm, key, vector: np.ndarray, tags=None) -> Sample:
-        if vector.shape != (self.dim,):
-            raise ValueError(f"expected vector of shape ({self.dim},), got {vector.shape}")
-        sample = Sample(uuid.uuid4().hex[:12], filename, duration, bpm, key, normalize_tags(tags))
-        with self._lock:
-            self._samples.append(sample)
-            self._vectors = np.vstack([self._vectors, vector.astype(np.float32)])
-            self._save()
+        sample = Sample(new_id(), filename, duration, bpm, key, normalize_tags(tags))
+        self.put_many([(sample, vector)])
         return sample
+
+    def put_many(self, items: list[tuple[Sample, np.ndarray]], save: bool = True) -> None:
+        """Insert samples, replacing any that have the same id. save=False defers writing to disk."""
+        for _, vector in items:
+            if vector.shape != (self.dim,):
+                raise ValueError(f"expected vector of shape ({self.dim},), got {vector.shape}")
+        if not items:
+            return
+        with self._lock:
+            samples, vectors = list(self._data[0]), self._data[1].copy()
+            rows = {s.id: i for i, s in enumerate(samples)}
+            new_vectors = []
+            for sample, vector in items:
+                i = rows.get(sample.id)
+                if i is None:
+                    samples.append(sample)
+                    new_vectors.append(vector.astype(np.float32))
+                else:
+                    samples[i], vectors[i] = sample, vector
+            if new_vectors:
+                vectors = np.vstack([vectors, *new_vectors])
+            self._data = (samples, vectors)
+            if save:
+                self._save()
+
+    def update_many(self, updated: list[Sample]) -> None:
+        """Replace the details of existing samples, keeping their fingerprints."""
+        by_id = {s.id: s for s in updated}
+        with self._lock:
+            samples, vectors = self._data
+            self._data = ([by_id.get(s.id, s) for s in samples], vectors)
+            self._save()
 
     def remove(self, sample_id: str) -> bool:
         """Delete a sample and its fingerprint. Returns False if the id is unknown."""
+        return self.remove_many([sample_id]) == 1
+
+    def remove_many(self, sample_ids) -> int:
+        """Delete samples and their fingerprints. Returns how many were removed."""
+        ids = set(sample_ids)
         with self._lock:
-            for i, s in enumerate(self._samples):
-                if s.id == sample_id:
-                    del self._samples[i]
-                    self._vectors = np.delete(self._vectors, i, axis=0)
-                    self._save()
-                    return True
-        return False
+            samples, vectors = self._data
+            keep = [i for i, s in enumerate(samples) if s.id not in ids]
+            removed = len(samples) - len(keep)
+            if removed:
+                self._data = ([samples[i] for i in keep], vectors[keep])
+                self._save()
+        return removed
+
+    def save(self) -> None:
+        with self._lock:
+            self._save()
+
+    def folder_counts(self) -> Counter:
+        """How many samples each library folder has, by folder id."""
+        return Counter(s.folder_id for s in self._samples if s.folder_id)
 
     def set_tags(self, sample_id: str, tags) -> Sample | None:
         """Replace a sample's tags (normalised). Returns None if the id is unknown."""
@@ -89,22 +160,24 @@ class MemoryIndex:
         return next((s for s in self._samples if s.id == sample_id), None)
 
     def vector(self, sample_id: str) -> np.ndarray | None:
-        for i, s in enumerate(self._samples):
+        samples, vectors = self._data
+        for i, s in enumerate(samples):
             if s.id == sample_id:
-                return self._vectors[i]
+                return vectors[i]
         return None
 
     def filter(self, bpm_min=None, bpm_max=None, key=None, tag=None) -> list[Sample]:
         return [s for s in self._samples if self._matches(s, bpm_min, bpm_max, key, tag)]
 
     def nearest(self, query: np.ndarray, k: int = 10, exclude: str | None = None, **filters):
-        if not self._samples:
+        samples, vectors = self._data
+        if not samples:
             return []
-        sims = self._vectors @ query.astype(np.float32)  # vectors are unit length: dot = cosine
+        sims = vectors @ query.astype(np.float32)  # vectors are unit length: dot = cosine
         order = np.argsort(-sims)
         results = []
         for i in order:
-            s = self._samples[i]
+            s = samples[i]
             if s.id == exclude or not self._matches(s, **filters):
                 continue
             results.append((s, float(sims[i])))
@@ -128,9 +201,20 @@ class MemoryIndex:
         if not self.path:
             return
         self.path.mkdir(parents=True, exist_ok=True)
-        np.savez(self.path / "index.npz", vectors=self._vectors)
-        (self.path / "samples.json").write_text(json.dumps([asdict(s) for s in self._samples]))
+        samples, vectors = self._data
+        buf = io.BytesIO()
+        np.savez(buf, vectors=vectors, ids=np.array([s.id for s in samples], dtype="U32"))
+        write_atomic(self.path / "index.npz", buf.getvalue())
+        write_atomic(self.path / "samples.json", json.dumps([asdict(s) for s in samples]).encode())
 
     def _load(self) -> None:
-        self._vectors = np.load(self.path / "index.npz")["vectors"]
-        self._samples = [Sample(**d) for d in json.loads((self.path / "samples.json").read_text())]
+        with np.load(self.path / "index.npz") as f:
+            vectors = f["vectors"]
+            ids = f["ids"].tolist() if "ids" in f else None
+        samples = [Sample(**d) for d in json.loads((self.path / "samples.json").read_text())]
+        if ids is not None and ids != [s.id for s in samples]:
+            # Stopped between writing the two files: keep the samples that are in both.
+            rows = {id_: i for i, id_ in enumerate(ids)}
+            samples = [s for s in samples if s.id in rows]
+            vectors = vectors[[rows[s.id] for s in samples]]
+        self._data = (samples, vectors)
