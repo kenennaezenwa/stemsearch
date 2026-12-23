@@ -13,7 +13,8 @@ I make music in FL Studio, and I built this because digging through thousands of
 
 - **Two areas, kept apart:** *My Uploads* holds copies that belong to StemSearch; the *Linked Folder* indexes a folder you already have, in place, with all its subfolders.
 - **Analyses every sample:** estimates BPM, musical key and a 64-number "sound fingerprint" (timbre, harmony, brightness, rhythm).
-- **Find similar:** the samples whose fingerprints are closest (cosine similarity) to a sample you pick, or to a clip you upload.
+- **Find similar:** the samples whose fingerprints are closest (cosine similarity) to a sample you pick, or to a clip you upload. Search My Uploads, the Linked Folder or both, and optionally only one collection.
+- **Collections:** named lists that mix songs from both areas.
 - **Filter:** by BPM range, key and your own tags, on their own or combined with similarity.
 - **REST API** with interactive docs at `/docs`.
 
@@ -89,7 +90,7 @@ A collection is a named list of songs, for example "Afrobeats ideas". It can mix
 | DELETE | `/samples/{id}` | Delete an upload and its file, or drop a linked sample from the index (never its file) |
 | PATCH | `/samples/{id}` | Replace a sample's tags: `{"tags": ["beat", "dark"]}` |
 | GET | `/tags` | Every tag with its sample count, alphabetical |
-| GET | `/samples/{id}/similar?k=10` | Most similar samples (filters optional) |
+| GET | `/samples/{id}/similar?k=10&area=uploads` | Most similar samples (same optional filters as `/samples`, including `area` and `collection`) |
 | POST | `/search?k=10` | Upload a clip and find the closest samples |
 | GET | `/collections` | Every collection with its number of samples from each area |
 | POST | `/collections` | Create one: `{"name": "Ideas"}` |

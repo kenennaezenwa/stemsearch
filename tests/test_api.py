@@ -25,7 +25,8 @@ def test_root_serves_the_web_page(client):
     for text in ("My Uploads", "Linked Folder", "Rescan", "Unlink", "Are you sure",
                  "Show in folder", "Copy path", "/linked-folder/scan-status", "/reveal",
                  "Collections", "Add to collection", "contain", "Copy to My Uploads",
-                 "Copy all to My Uploads", "Use my copy"):
+                 "Copy all to My Uploads", "Use my copy", 'data-scope="uploads"', 'data-scope="linked"', 'data-scope=""',
+                 'id="scope-collection"'):
         assert text in html
 
 

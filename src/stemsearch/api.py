@@ -293,12 +293,15 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     @app.get("/samples/{sample_id}/similar")
     def similar_to_sample(sample_id: str, k: int = Query(10, ge=1, le=100),
                           bpm_min: float | None = None, bpm_max: float | None = None,
-                          key: str | None = None, tag: str | None = None):
+                          key: str | None = None, tag: str | None = None, area: Area | None = None,
+                          collection: str | None = Query(None, description="collection id")):
+        """The samples that sound most like this one: from one area or both, and optionally one collection."""
         v = index.vector(sample_id)
         if v is None:
             raise HTTPException(404, "sample not found")
-        return _hits(index.nearest(v, k, exclude=sample_id, bpm_min=bpm_min,
-                                   bpm_max=bpm_max, key=key, tag=tag))
+        ids = set(_collection(collection).sample_ids) if collection else None
+        return _hits(index.nearest(v, k, exclude=sample_id, bpm_min=bpm_min, bpm_max=bpm_max,
+                                   key=key, tag=tag, area=area, ids=ids))
 
     @app.post("/search")
     def search_by_audio(file: UploadFile = File(...), k: int = Query(10, ge=1, le=100)):

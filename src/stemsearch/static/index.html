@@ -172,10 +172,16 @@
   td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
   tbody tr:hover { background: var(--panel-2); }
   tbody tr.source { background: rgba(139, 92, 246, 0.12); }
-  td.file { max-width: 0; width: 34%; }
+  td.file { max-width: 0; width: 34%; min-width: 190px; }
+  #library-card { overflow-x: auto; }
   td.file div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   td.file .where, .hit .where { font-size: 12px; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
   td.actions { text-align: right; white-space: nowrap; }
+  /* less room next to the similar panel: put the icon buttons under "Find similar" */
+  .with-similar td.actions { white-space: normal; width: 186px; min-width: 186px; }
+  .with-similar td.actions .btn:first-child { display: block; margin: 0 0 6px auto; }
+  .with-similar td.tags { min-width: 110px; }
+  .with-similar td.tags.editing { min-width: 200px; }
   .icon {
     width: 30px; height: 30px; padding: 0; margin-left: 4px; border-radius: 8px; cursor: pointer; vertical-align: middle;
     background: transparent; border: 1px solid var(--border); color: var(--muted); display: inline-grid; place-items: center;
@@ -203,6 +209,11 @@
 
   .similar-head { display: flex; justify-content: space-between; align-items: start; gap: 8px; margin-bottom: 4px; }
   .similar-head h2 { margin: 0; }
+  .scope { display: flex; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 2px; margin-bottom: 8px; }
+  .scope button { flex: 1; background: none; border: none; border-radius: 6px; padding: 5px 4px; font-size: 12px; cursor: pointer; color: var(--muted); }
+  .scope button:hover { color: var(--text); }
+  .scope button[aria-pressed=true] { background: var(--accent); color: white; }
+  #scope-collection { margin-bottom: 10px; }
   .similar-src { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 8px; }
   .hits { list-style: none; margin: 0; padding: 0; }
   .hit { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
@@ -306,7 +317,7 @@
     </div>
   </section>
 
-  <section class="card">
+  <section class="card" id="library-card">
     <div class="lib-head">
       <h1 id="view-title">My Uploads</h1>
       <span id="collection-actions" hidden>
@@ -329,9 +340,15 @@
       <button class="btn link" id="close-similar" aria-label="Close similar results">Close ✕</button>
     </div>
     <div class="similar-src" id="similar-src"></div>
+    <div class="scope" role="group" aria-label="Search in">
+      <button type="button" data-scope="uploads">My Uploads</button>
+      <button type="button" data-scope="linked">Linked Folder</button>
+      <button type="button" data-scope="">Both</button>
+    </div>
+    <select id="scope-collection" aria-label="Only from a collection"></select>
     <p class="note" id="similar-note" hidden>Showing matches that fit your current filters.</p>
     <ul class="hits" id="hits"></ul>
-    <div class="empty" id="hits-empty" hidden>No matches. Try clearing the filters.</div>
+    <div class="empty" id="hits-empty" hidden>No matches here. Try a wider scope or clear the filters.</div>
   </aside>
 </main>
 
@@ -366,6 +383,7 @@ const state = {
   limit: PAGE_SIZE,
   view: "uploads",   // which tab is open
   copying: false,    // "Copy all" is running
+  scope: "",         // where "Find similar" looks: "uploads", "linked" or "" for both
   collections: [],   // from GET /collections, alphabetical
   collection: null,  // id of the collection that is open
   linked: null,      // the linked folder from GET /linked-folder
@@ -892,7 +910,10 @@ function hitItem(h) {
 async function showSimilar(id) {
   const source = state.samples.get(id);
   const params = filterParams();
+  const filtered = [...params.keys()].length > 0;
   params.set("k", "10");
+  if (state.scope) params.set("area", state.scope);
+  if ($("scope-collection").value) params.set("collection", $("scope-collection").value);
   let hits;
   try {
     hits = await api(`/samples/${encodeURIComponent(id)}/similar?${params}`);
@@ -904,7 +925,8 @@ async function showSimilar(id) {
   state.similarFor = id;
   $("similar-src").textContent = source ? source.filename : id;
   $("similar-src").title = source ? source.filename : id;
-  $("similar-note").hidden = [...params.keys()].length <= 1;
+  $("similar-note").hidden = !filtered;
+  showScope();
   $("hits").replaceChildren(...hits.map(hitItem));
   $("hits-empty").hidden = hits.length > 0;
   $("similar").hidden = false;
@@ -923,6 +945,18 @@ function closeSimilar() {
 }
 
 $("close-similar").addEventListener("click", closeSimilar);
+
+function showScope() {
+  for (const b of document.querySelectorAll("[data-scope]")) b.setAttribute("aria-pressed", String(b.dataset.scope === state.scope));
+}
+
+for (const b of document.querySelectorAll("[data-scope]")) {
+  b.addEventListener("click", () => {
+    state.scope = b.dataset.scope;
+    if (state.similarFor) showSimilar(state.similarFor);
+  });
+}
+$("scope-collection").addEventListener("change", () => { if (state.similarFor) showSimilar(state.similarFor); });
 
 // ---------- collections ----------
 
@@ -948,6 +982,11 @@ function renderCollections() {
   const key = JSON.stringify([state.collections, state.collection]);
   if (key === renderCollections.shown) return; // keep keyboard focus when nothing changed
   renderCollections.shown = key;
+  const only = $("scope-collection"), chosen = only.value;
+  only.replaceChildren(el("option", { value: "", textContent: "Any collection" }),
+    ...state.collections.map((c) => el("option", { value: c.id, textContent: `Only "${c.name}"` })));
+  only.value = state.collections.some((c) => c.id === chosen) ? chosen : "";
+  only.hidden = state.collections.length === 0;
   $("collections").replaceChildren(...state.collections.map((c) => {
     const b = el("button", { type: "button", title: `${c.uploads} from My Uploads, ${c.linked} from the Linked Folder` },
       el("span", { className: "name", textContent: c.name }), el("span", { className: "muted num", textContent: c.samples }));
