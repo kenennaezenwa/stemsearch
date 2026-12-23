@@ -142,6 +142,10 @@
   .collections button[aria-current=true] { background: var(--panel-2); border-color: var(--accent); }
   .collections .name { overflow-wrap: anywhere; }
   .area { display: inline-block; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; margin-right: 6px; font-size: 11px; color: var(--accent-hi); }
+  .area.detached { color: var(--muted); }
+  .area.missing { color: var(--danger); border-color: var(--danger); }
+  tr.missing td.file div:first-child, tr.missing td.bpm, tr.missing td.key, tr.missing td.tags { opacity: 0.45; }
+  tr.missing td.tags { cursor: default; }
   .area.linked { color: var(--match); }
   .use-copy { display: block; margin-top: 2px; }
   .btn.link.use-copy { color: var(--accent-hi); }
@@ -195,7 +199,7 @@
   td.key, td.bpm { white-space: nowrap; }
   .tags { cursor: pointer; border-radius: 6px; }
   td.tags { min-width: 160px; }
-  .tags:hover:not(.editing), .tags:focus-visible { outline: 1px dashed var(--accent); }
+  .tags[role]:hover:not(.editing), .tags:focus-visible { outline: 1px dashed var(--accent); }
   td.tags:hover:not(.editing), td.tags:focus-visible { outline-offset: -4px; }
   .tags.editing { cursor: default; }
   td.tags.editing { min-width: 260px; }
@@ -285,7 +289,7 @@
         <button class="btn primary">Create</button>
       </form>
       <ul class="collections" id="collections"></ul>
-      <div class="hint">Collections only exist in StemSearch. They can mix songs from both areas, and never change files.</div>
+      <div class="hint">Collections only exist in StemSearch. They can mix songs from both areas, and keep linked songs even after you unlink the folder.</div>
     </div>
 
     <div class="card" data-panel="uploads" hidden>
@@ -680,11 +684,12 @@ function whereText(s) {
   return s.source ? `Copied from ${s.source.split("/").join(" / ")} ·${date}` : `Uploaded${date}`;
 }
 
-const AREA_NAMES = { uploads: "My Uploads", linked: "Linked Folder" };
+const AREA_NAMES = { uploads: "My Uploads", linked: "Linked Folder", detached: "Not linked" };
 
 function whereLine(s, showArea = false) {
   const line = el("div", { className: "where", title: s.path });
-  if (showArea) line.append(el("span", { className: `area ${s.area}`, textContent: AREA_NAMES[s.area] }));
+  if (s.missing) line.append(el("span", { className: "area missing", textContent: "File missing" }));
+  else if (showArea) line.append(el("span", { className: `area ${s.area}`, textContent: AREA_NAMES[s.area] }));
   line.append(whereText(s));
   return line;
 }
@@ -748,6 +753,25 @@ function openTagEdit(td, s, place) {
   }
 }
 
+// A collection entry whose file is gone from disk: it can only be removed, or swapped for a copy.
+function missingRow(s) {
+  const remove = el("button", { className: "btn", type: "button", textContent: "Remove", title: "Remove from collection" });
+  remove.setAttribute("aria-label", `Remove ${s.filename} from collection`);
+  remove.addEventListener("click", () => removeFromCollection(s));
+  const where = whereLine(s);
+  where.title = `Not found: ${s.path}\nIf it is on a drive that is not connected, connect it and reload.`;
+  const tr = el("tr", { className: "missing" },
+    el("td"),
+    el("td", { className: "file" }, el("div", { textContent: s.filename, title: s.filename }), where,
+      ...(s.copy_id ? [useCopyButton(s)] : [])),
+    el("td", { className: "bpm num", textContent: fmtBpm(s.bpm) }),
+    el("td", { className: "key", textContent: fmtKey(s.key) }),
+    el("td", { className: "tags" }, ...s.tags.map((t) => el("span", { className: "tag", textContent: t }))),
+    el("td", { className: "actions" }, remove));
+  tr.dataset.id = s.id;
+  return tr;
+}
+
 function libraryRow(s) {
   const similar = el("button", { className: "btn", type: "button", textContent: "Find similar" });
   similar.addEventListener("click", () => showSimilar(s.id));
@@ -756,6 +780,8 @@ function libraryRow(s) {
   const del = el("button", { className: "btn ghost", type: "button", textContent: "✕", title: inCollection ? "Remove from collection" : s.area === "linked" ? "Remove from library" : "Delete upload" });
   del.setAttribute("aria-label", `${del.title}: ${s.filename}`);
   del.addEventListener("click", () => (inCollection ? removeFromCollection(s) : deleteSample(s)));
+
+  if (inCollection && s.missing) return missingRow(s);
 
   const tr = el("tr", {},
     el("td", {}, playButton(s)),
@@ -874,7 +900,7 @@ const inCollections = (s) => (s.collections.length ? ` and removes it from ${nam
 async function deleteSample(s) {
   const ok = await ask(s.area === "linked" ? {
     title: `Remove "${s.filename}" from the library?`,
-    body: [`The file stays on your disk, and the next rescan of the linked folder adds it again.${s.collections.length ? ` It is also removed from ${names(s.collections)}.` : ""}`],
+    body: [`The file stays on your disk, and the next rescan of the linked folder adds it again.${s.collections.length ? ` It stays in ${names(s.collections)}.` : ""}`],
     actions: [{ label: "Remove", value: true, style: "danger" }],
   } : {
     title: `Are you sure you want to delete "${s.filename}"?`,
@@ -1056,7 +1082,8 @@ $("delete-collection").addEventListener("click", async () => {
   const c = state.collections.find((x) => x.id === state.collection);
   const ok = await ask({
     title: `Delete the collection "${c.name}"?`,
-    body: ["Only the collection is deleted. Its songs stay in your library."],
+    body: ["Only the collection is deleted. Its songs stay in your library, and no file is touched.",
+      ...(c.detached ? [`${plural(c.detached, "song")} from a folder that is not linked any more will leave StemSearch, unless another collection has ${c.detached === 1 ? "it" : "them"}.`] : [])],
     actions: [{ label: "Delete collection", value: true, style: "danger" }],
   });
   if (!ok) return;
@@ -1109,13 +1136,16 @@ async function chooseCollections(s) {
   if (!save) return;
   const path = (id) => `/collections/${encodeURIComponent(id)}/samples`;
   try {
+    // Add before removing: a song whose folder is not linked only exists while a collection has it.
     for (const { box } of boxes) {
       if (box.checked && !current.has(box.value)) await sendJson(path(box.value), "POST", { ids: [s.id] });
-      if (!box.checked && current.has(box.value)) await api(`${path(box.value)}/${encodeURIComponent(s.id)}`, { method: "DELETE" });
     }
     if (input.value.trim()) {
       const c = await sendJson("/collections", "POST", { name: input.value });
       await sendJson(path(c.id), "POST", { ids: [s.id] });
+    }
+    for (const { box } of boxes) {
+      if (!box.checked && current.has(box.value)) await api(`${path(box.value)}/${encodeURIComponent(s.id)}`, { method: "DELETE" });
     }
     toast("Collections saved.", true);
   } catch (e) {
@@ -1167,10 +1197,10 @@ async function loadLinked() {
 function leavingWarnings(f) {
   const n = f.collections.length;
   const collections = n
-    ? [`${plural(n, "collection")} ${n === 1 ? "contains" : "contain"} songs from this folder (${f.collections.join(", ")}). Those songs will be removed from ${n === 1 ? "it" : "them"}, and do not come back if you link the folder again.`]
+    ? [`${plural(n, "collection")} ${n === 1 ? "contains" : "contain"} songs from this folder (${f.collections.join(", ")}). Those songs stay in ${n === 1 ? "it" : "them"}, and keep playing as long as the files are on your disk.`]
     : [];
   return [
-    `${plural(f.samples, "sample")} from ${f.path} will leave the library. The files stay on your disk, and My Uploads is not affected.`,
+    `${plural(f.samples, "sample")} from ${f.path} will leave the Linked Folder tab. The files stay on your disk, and My Uploads is not affected.`,
     ...collections,
     "Tags you edited are remembered: they come back if you link the same folder again.",
   ];
@@ -1220,9 +1250,11 @@ async function rescanFolder(button) {
   }
 }
 
+// Songs in a collection stay available, so only stop what really left the library.
 function linkedSamplesGone() {
-  if (state.samples.get(state.playingId)?.area === "linked") stopPlayback();
-  if (state.samples.get(state.similarFor)?.area === "linked") closeSimilar();
+  const gone = (id) => { const s = state.samples.get(id); return s?.area === "linked" && !s.collections.length; };
+  if (gone(state.playingId)) stopPlayback();
+  if (gone(state.similarFor)) closeSimilar();
 }
 
 async function unlinkFolder() {

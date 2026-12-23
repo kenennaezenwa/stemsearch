@@ -1,4 +1,8 @@
-"""Named collections of samples from both areas. They only hold references: no file is ever touched."""
+"""Named collections of samples from both areas. No file is ever touched.
+
+A collection lists sample ids. The records behind them (path, analysis, tags) live in the index, which
+keeps a linked song's record for as long as a collection uses it, even when its folder is not linked.
+"""
 
 from __future__ import annotations
 
@@ -89,7 +93,7 @@ class Collections:
         return True
 
     def discard(self, sample_ids) -> None:
-        """Drop samples that left the library from every collection."""
+        """Drop samples that no longer exist, such as deleted uploads, from every collection."""
         gone = set(sample_ids)
         with self._lock:
             affected = [c for c in self._items.values() if not gone.isdisjoint(c.sample_ids)]

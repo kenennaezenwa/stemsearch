@@ -24,7 +24,7 @@ def test_root_serves_the_web_page(client):
     assert '"/tags"' in html and '"PATCH"' in html
     for text in ("My Uploads", "Linked Folder", "Rescan", "Unlink", "Are you sure",
                  "Show in folder", "Copy path", "/linked-folder/scan-status", "/reveal",
-                 "Collections", "Add to collection", "contain", "Copy to My Uploads",
+                 "Collections", "Add to collection", "contain", "File missing", "Not linked", "Those songs stay in", "Copy to My Uploads",
                  "Copy all to My Uploads", "Use my copy", 'data-scope="uploads"', 'data-scope="linked"', 'data-scope=""',
                  'id="scope-collection"', 'tagsBox(s, "library")', 'tagsBox(h, "hits")'):
         assert text in html

@@ -117,10 +117,11 @@ class TagMemory:
 
 
 class LinkedFolder:
-    def __init__(self, data: Path, index: MemoryIndex, uploads: Path):
+    def __init__(self, data: Path, index: MemoryIndex, uploads: Path, in_collection=lambda sample_id: False):
         self._file = data / "linked_folder.json"
         self._index = index
         self._uploads = os.path.abspath(uploads)
+        self._in_collection = in_collection  # tells which samples must be kept when they leave the folder
         self._workers = worker_count()
         self.tag_memory = TagMemory(data / "linked_tags.json")
         self._lock = threading.RLock()  # guards everything below
@@ -134,7 +135,7 @@ class LinkedFolder:
             self._folder = Folder(**saved) if saved else None
         # Left over if the app stopped halfway through replacing the folder.
         current = self._folder.id if self._folder else None
-        self._forget(lambda s: s.folder_id != current)
+        self.drop([s for s in index.filter(area="linked") if s.folder_id != current])
 
     # ---------- the folder ----------
 
@@ -154,7 +155,7 @@ class LinkedFolder:
             folder = Folder(new_id(), path)
             self._folder = folder
             self._save()
-            self._forget(lambda s: s.folder_id != folder.id)
+            self.drop([s for s in self._index.filter(area="linked") if s.folder_id != folder.id], old)
             self._request_scan()
         return folder
 
@@ -176,16 +177,22 @@ class LinkedFolder:
         with self._lock:
             if self._folder is None:
                 return False
-            self._folder = None
+            old, self._folder = self._folder, None
             self._requested = False
             self._save()
-            self._forget(lambda s: True)
+            self.drop(self._index.filter(area="linked"), old)
             if self._thread is None:
                 self._status = self._new_status()
         return True
 
-    def _forget(self, which) -> None:
-        self._index.remove_many([s.id for s in self._index.filter(area="linked") if which(s)])
+    def drop(self, samples: list[Sample], folder: Folder | None = None) -> int:
+        """Take samples out of the linked folder. Those in a collection are kept there, detached."""
+        folder = folder or self._folder
+        kept = {s.id: subfolder(folder.path if folder else os.path.dirname(s.path), s.path)
+                for s in samples if self._in_collection(s.id)}
+        self._index.detach(kept)
+        self._index.remove_many([s.id for s in samples if s.id not in kept])
+        return len(samples)
 
     def rescan(self) -> bool:
         with self._lock:
@@ -264,7 +271,8 @@ class LinkedFolder:
     def _scan(self, folder: Folder) -> None:
         if not os.path.isdir(folder.path):  # e.g. an unplugged drive: keep its samples
             raise FileNotFoundError("folder not found")
-        known = {path_key(s.path): s for s in self._index.filter(area="linked")}
+        known = {path_key(s.path): s for s in self._index.filter(area=("linked", "detached"))}
+        returning: list[str] = []  # detached songs whose file is in this folder
         seen: set[str] = set()
         unreadable: list[str] = []
         todo: list[tuple[str, os.stat_result]] = []
@@ -294,15 +302,18 @@ class LinkedFolder:
                 old = known.get(path_key(path))
                 if old and (old.size, old.mtime_ns) == (st.st_size, st.st_mtime_ns):
                     self._count(done=1, skipped=1)
+                    if old.area == "detached":
+                        returning.append(old.id)
                 else:
                     todo.append((path, st))
 
-        gone = [s.id for key, s in known.items() if key not in seen
+        gone = [s for key, s in known.items() if s.folder_id == folder.id and key not in seen
                 and not any(is_inside(s.path, d) for d in unreadable)]
         with self._lock:
             if self._cancelled(folder):
                 return
-            self._count(removed=self._index.remove_many(gone))
+            self._count(removed=self.drop(gone, folder))
+            self._index.attach(returning, folder.id)
         if todo:
             self._analyse(folder, todo, known)
 

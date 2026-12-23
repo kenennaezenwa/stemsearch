@@ -39,19 +39,24 @@ class Sample:
     key: str | None
     tags: list[str]
     # Set only for files indexed in place from the linked folder (uploads leave them empty).
+    # A song that left the linked folder but is still in a collection keeps its path and
+    # analysis, without a folder_id: it is "detached" until its folder is linked again.
     path: str | None = None
     folder_id: str | None = None
     size: int | None = None
     mtime_ns: int | None = None
     # Set only for uploads: when the file was added (ISO 8601, UTC).
     added: str | None = None
-    # Set only for uploads copied from the linked folder: the subfolder and file they came from.
+    # The subfolder a song came from: for uploads copied from the linked folder, and detached songs.
+    # source_path is the file an upload was copied from.
     source: str | None = None
     source_path: str | None = None
 
     @property
     def area(self) -> str:
-        return "linked" if self.folder_id else "uploads"
+        if self.folder_id:
+            return "linked"
+        return "detached" if self.path else "uploads"
 
 
 def new_id() -> str:
@@ -143,8 +148,25 @@ class MemoryIndex:
             self._save()
 
     def area_counts(self) -> Counter:
-        """How many samples are in each area: "uploads" and "linked"."""
+        """How many samples are in each area: "uploads", "linked" and "detached"."""
         return Counter(s.area for s in self._samples)
+
+    def detach(self, locations: dict[str, str]) -> None:
+        """Keep these linked samples (id -> subfolder) without their folder."""
+        self._update({i: {"folder_id": None, "source": where} for i, where in locations.items()})
+
+    def attach(self, sample_ids, folder_id: str) -> None:
+        """Make detached samples part of the linked folder again."""
+        self._update({i: {"folder_id": folder_id, "source": None} for i in sample_ids})
+
+    def _update(self, changes: dict[str, dict]) -> None:
+        if not changes:
+            return
+        with self._lock:
+            for s in self._samples:
+                for name, value in changes.get(s.id, {}).items():
+                    setattr(s, name, value)
+            self._save()
 
     def set_tags(self, sample_id: str, tags) -> Sample | None:
         """Replace a sample's tags (normalised). Returns None if the id is unknown."""
@@ -193,7 +215,7 @@ class MemoryIndex:
     def _matches(s: Sample, bpm_min=None, bpm_max=None, key=None, tag=None, area=None, ids=None) -> bool:
         if ids is not None and s.id not in ids:
             return False
-        if area is not None and s.area != area:
+        if area is not None and s.area not in ((area,) if isinstance(area, str) else area):
             return False
         if bpm_min is not None and (s.bpm is None or s.bpm < bpm_min):
             return False

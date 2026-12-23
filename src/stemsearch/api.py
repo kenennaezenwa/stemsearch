@@ -27,6 +27,7 @@ ALLOWED = set(MEDIA_TYPES)
 STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_MAX_MB = 50.0
 Area = Literal["uploads", "linked"]
+LIBRARY = ("uploads", "linked")  # detached songs only show up in their collections
 OnDuplicate = Literal["ask", "allow", "replace"]
 
 
@@ -81,7 +82,13 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     collections = Collections(data / "collections.json", {s.id for s in index.filter()})
     index.on_removed = collections.discard
     uploads = Uploads(data / "uploads", index)
-    linked = LinkedFolder(data, index, uploads.directory)
+    linked = LinkedFolder(data, index, uploads.directory, in_collection=lambda i: bool(collections.of(i)))
+
+    def forget_unused() -> None:
+        """Detached songs only exist for their collections: drop those that are in none any more."""
+        index.remove_many([s.id for s in index.filter(area="detached") if not collections.of(s.id)])
+
+    forget_unused()  # left over if the app stopped halfway
     tmp_dir = data / "tmp"  # on the same drive as the uploads, so finished files can simply be moved
     tmp_dir.mkdir(exist_ok=True)
     copier = Copier(index, uploads, linked, tmp_dir)
@@ -120,22 +127,28 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             raise HTTPException(422, f"could not read audio: {exc}") from exc
 
     def _audio_path(s: Sample) -> Path:
-        return Path(s.path) if s.area == "linked" else uploads.path(s)
+        return Path(s.path) if s.path else uploads.path(s)
 
-    def _public_all(samples: list[Sample]) -> list[dict]:
+    def _missing(s: Sample) -> bool:
+        return not _audio_path(s).is_file()
+
+    def _public_all(samples: list[Sample], check_files: bool = False) -> list[dict]:
+        """check_files looks for every file on disk; otherwise only detached songs are checked."""
         folder = linked.folder
         # The newest copy in My Uploads of each linked file, by the path it was copied from
         copies = {path_key(s.source_path): s.id for s in index.filter(area="uploads") if s.source_path}
         return [{
             "id": s.id, "filename": s.filename, "duration": s.duration, "bpm": s.bpm, "key": s.key,
-            "tags": s.tags, "area": s.area, "path": str(_audio_path(s)), "added": s.added, "source": s.source,
-            "subfolder": subfolder(folder.path, s.path) if folder and s.path else None,
+            "tags": s.tags, "area": s.area, "path": str(_audio_path(s)), "added": s.added, "source": s.source if s.area == "uploads" else None,
+            "subfolder": s.source if s.area == "detached" else subfolder(folder.path, s.path)
+            if folder and s.area == "linked" else None,
+            "missing": (check_files or s.area == "detached") and _missing(s),
             "copy_id": copies.get(path_key(s.path)) if s.path else None,
             "collections": [{"id": c.id, "name": c.name} for c in collections.of(s.id)],
         } for s in samples]
 
     def _public(s: Sample) -> dict:
-        return _public_all([s])[0]
+        return _public_all([s], check_files=True)[0]
 
     def _existing_audio(sample_id: str) -> tuple[Sample, Path]:
         s = index.get(sample_id)
@@ -177,8 +190,9 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "samples": len(index), "areas": {
-            "uploads": 0, "linked": 0, **index.area_counts()}, "version": __version__}
+        counts = index.area_counts()
+        areas = {area: counts[area] for area in LIBRARY}
+        return {"status": "ok", "samples": sum(areas.values()), "areas": areas, "version": __version__}
 
     @app.post("/samples", status_code=201)
     def add_sample(file: UploadFile = File(...), tags: str = Query("", description="comma-separated"),
@@ -230,12 +244,14 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     def list_samples(bpm_min: float | None = None, bpm_max: float | None = None,
                      key: str | None = None, tag: str | None = None, area: Area | None = None,
                      collection: str | None = Query(None, description="collection id")):
+        """List samples. Songs whose folder is no longer linked are only listed with their `collection`."""
         c = _collection(collection) if collection else None
-        found = index.filter(bpm_min, bpm_max, key, tag, area, ids=set(c.sample_ids) if c else None)
+        found = index.filter(bpm_min, bpm_max, key, tag, area or (None if c else LIBRARY),
+                             ids=set(c.sample_ids) if c else None)
         if c:
             order = {id_: i for i, id_ in enumerate(c.sample_ids)}
             found.sort(key=lambda s: order.get(s.id, len(order)))
-        return _public_all(found)
+        return _public_all(found, check_files=c is not None)
 
     @app.get("/samples/{sample_id}")
     def get_sample(sample_id: str):
@@ -251,7 +267,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         s = index.set_tags(sample_id, update.tags)
         if s is None:
             raise HTTPException(404, "sample not found")
-        if s.area == "linked":
+        if s.path:
             linked.tag_memory.remember({s.path: s.tags})
         return _public(s)
 
@@ -277,11 +293,16 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     @app.delete("/samples/{sample_id}", status_code=204)
     def delete_sample(sample_id: str):
-        """Delete an upload and its file, or drop a linked sample from the index (its file is never touched)."""
+        """Delete an upload and its file, or drop a linked sample from the index (its file is never touched).
+
+        A linked sample that is in a collection stays there.
+        """
         s = index.get(sample_id)
         if s is None:
             raise HTTPException(404, "sample not found")
         if s.area == "linked":
+            linked.drop([s])
+        elif s.area == "detached":
             index.remove(sample_id)
         else:
             try:
@@ -299,7 +320,12 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         v = index.vector(sample_id)
         if v is None:
             raise HTTPException(404, "sample not found")
-        ids = set(_collection(collection).sample_ids) if collection else None
+        ids = None
+        if collection:  # includes songs that are not linked any more, as long as their file exists
+            members = index.filter(ids=set(_collection(collection).sample_ids))
+            ids = {s.id for s in members if s.area != "detached" or not _missing(s)}
+        elif area is None:
+            area = LIBRARY
         return _hits(index.nearest(v, k, exclude=sample_id, bpm_min=bpm_min, bpm_max=bpm_max,
                                    key=key, tag=tag, area=area, ids=ids))
 
@@ -308,7 +334,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         tmp, a = _analyse_upload(file)
         tmp.unlink(missing_ok=True)
         return {"query": {"bpm": a.bpm, "key": a.key, "duration": a.duration},
-                "results": _hits(index.nearest(a.vector, k))}
+                "results": _hits(index.nearest(a.vector, k, area=LIBRARY))}
 
     # ---------- collections ----------
 
@@ -321,11 +347,15 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     def _summary(c: Collection) -> dict:
         areas = [s.area for s in index.filter(ids=set(c.sample_ids))]
         return {"id": c.id, "name": c.name, "samples": len(areas),
-                "uploads": areas.count("uploads"), "linked": areas.count("linked")}
+                "uploads": areas.count("uploads"), "linked": areas.count("linked"),
+                "detached": areas.count("detached")}
 
     @app.get("/collections")
     def list_collections():
-        """Every collection, alphabetically, with how many samples it has from each area."""
+        """Every collection, alphabetically, with how many samples it has from each area.
+
+        `detached` counts songs from a folder that is not linked any more.
+        """
         return [_summary(c) for c in collections.all()]
 
     @app.post("/collections", status_code=201)
@@ -353,6 +383,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         """Delete a collection. Its samples stay in the library."""
         if not collections.delete(collection_id):
             raise HTTPException(404, "collection not found")
+        forget_unused()
         return Response(status_code=204)
 
     @app.post("/collections/{collection_id}/samples")
@@ -361,6 +392,9 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         if any(index.get(i) is None for i in body.ids):
             raise HTTPException(404, "sample not found")
         collections.add(c, body.ids)
+        if gone := [i for i in body.ids if index.get(i) is None]:  # its folder was unlinked at this very moment
+            collections.discard(gone)
+            raise HTTPException(404, "sample not found")
         return _summary(c)
 
     @app.delete("/collections/{collection_id}/samples/{sample_id}", status_code=204)
@@ -368,6 +402,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         """Take a sample out of a collection. It stays in the library."""
         if not collections.remove(_collection(collection_id), sample_id):
             raise HTTPException(404, "this sample is not in the collection")
+        forget_unused()
         return Response(status_code=204)
 
     @app.post("/collections/{collection_id}/swap")
@@ -378,6 +413,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             raise HTTPException(404, "sample not found")
         if not collections.swap(c, body.sample_id, body.with_id):
             raise HTTPException(404, "this sample is not in the collection")
+        forget_unused()
         return _summary(c)
 
     # ---------- copying from the linked folder ----------
@@ -392,8 +428,10 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         """Copy a linked song into My Uploads. Duplicate names work the same as for POST /samples."""
         _require_linked()
         s, _ = _existing_audio(sample_id)
-        if s.area != "linked":
+        if s.area == "uploads":
             raise HTTPException(400, "this song is in My Uploads already; only linked songs can be copied")
+        if s.area == "detached":
+            raise HTTPException(400, "this song's folder is not linked; link it again to copy from it")
         filename = renamed(s.filename, name)
         target = _check_duplicate(filename, on_duplicate, replace_id)
         try:
@@ -432,7 +470,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     # ---------- linked folder ----------
 
     def _linked() -> dict | None:
-        """The linked folder, with the names of the collections that would lose samples without it."""
+        """The linked folder, with the names of the collections that have songs from it."""
         described = linked.describe()
         if described:
             ids = [s.id for s in index.filter(area="linked")]
@@ -449,7 +487,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         """Link a folder and scan it, with all its subfolders, in the background.
 
         One folder is linked at a time. If there is one already this answers 409, unless `replace` is true.
-        Replacing drops the old folder's samples from the index; its files are not touched.
+        Replacing drops the old folder's samples from the index, except those in collections. No file is touched.
         """
         try:
             linked.link(body.path, replace_current=body.replace)
@@ -461,7 +499,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     @app.delete("/linked-folder", status_code=204)
     def unlink_folder():
-        """Drop the linked folder and its samples from the index. The files stay on disk."""
+        """Drop the linked folder and its samples from the index, except those in collections. The files stay on disk."""
         if not linked.unlink():
             raise HTTPException(404, "no folder is linked")
         return Response(status_code=204)
