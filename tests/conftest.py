@@ -1,9 +1,14 @@
 import io
+import os
+import tempfile
 import time
 
 import numpy as np
 import pytest
 import soundfile as sf
+
+# Importing stemsearch.api opens the default library, so point that away from the user's real one.
+os.environ["STEMSEARCH_DATA"] = tempfile.mkdtemp(prefix="stemsearch-tests-")
 
 SR = 22050
 
